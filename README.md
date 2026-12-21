@@ -9,9 +9,14 @@ Ubuntu noble userland + **XFCE** masaüstü + **Firefox AppImage** (MPL-2.0).
 
 - **Kernel:** Linux `7.3.10-system786`, mənbədən qurulur (x86_64)
 - **Userland:** Ubuntu noble (amd64) — systemd, glibc, Xorg
-- **Masaüstü:** XFCE, Firefox, isokotrakk2 mətn redaktoru
+- **Masaüstü:** XFCE, Firefox, isokotrakk2 mətn redaktoru, system786 wallpaper
 - **Şəbəkə:** NetworkManager + WiFi (`wpa_supplicant`, firmware) və Ethernet
   (e1000, e1000e, r8169, virtio-net, pcnet32)
+- **Bluetooth:** `bluez` + `blueman` (kernel `BT`, `BT_HCIBTUSB`, `BT_HCIUART`, `BT_HCIVHCI`)
+- **Proqramlaşdırma:** Rust (`rustc`, `cargo`), Lua 5.4, Java (OpenJDK 21), GCC/G++
+- **Ofis:** LibreOffice (Writer, Calc, Impress)
+- **Digər:** 7zip, LUKS (`cryptsetup`), Ventoy, cargoz GUI
+- **Kernel panic ekranı:** ortada `786` loqosu, üstündə **"786 crashed!"**
 - **Boot:** BIOS (isolinux) və **UEFI** (GRUB) üçün bootable ISO; həmçinin
   ext4 disk image
 - **Sudo tələb etmir:** bütün quruluş user namespace (`unshare -Ur`) ilə gedir
