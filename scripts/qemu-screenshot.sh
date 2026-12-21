@@ -1,5 +1,5 @@
 #!/bin/bash
-# Boot system360 headless, wait, take a VGA screenshot (PPM) and quit.
+# Boot system786 headless, wait, take a VGA screenshot (PPM) and quit.
 #   qemu-screenshot.sh [wait_seconds] [output.ppm]
 set -euo pipefail
 S360="$(cd "$(dirname "$0")/.." && pwd)"
@@ -8,8 +8,8 @@ OUT="$(realpath -m "${2:-$S360/build/screen.ppm}")"
 MON="$S360/build/qemu-monitor.sock"
 SERIAL="$S360/build/serial.log"
 KERNEL="$S360/kernel/src/arch/x86/boot/bzImage"
-DISK="$S360/build/system360.img"
-ISO="$S360/build/system360.iso"
+DISK="$S360/build/system786.img"
+ISO="$S360/build/system786.iso"
 BOOT_FROM="${BOOT_FROM:-disk}"
 
 if [ "$BOOT_FROM" = "iso" ]; then

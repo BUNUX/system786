@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the bootable system360 ISO:
+# Build the bootable system786 ISO:
 #   isolinux (BIOS) -> kernel + live initramfs -> squashfs rootfs on CD
 #   -> overlay -> full XFCE + Firefox system.
 set -euo pipefail
@@ -10,7 +10,7 @@ KERNEL="$S360/kernel/src/arch/x86/boot/bzImage"
 SQUASH="$BUILD/rootfs.squashfs"
 INITRD="$BUILD/live-initramfs.cpio.gz"
 TREE="$BUILD/iso-tree"
-ISO="$BUILD/system360.iso"
+ISO="$BUILD/system786.iso"
 ISOLINUX="$S360/toolchain/root/usr/lib/ISOLINUX"
 
 [ -f "$KERNEL" ] || { echo "kernel yoxdur (make kernel)"; exit 1; }
@@ -37,20 +37,20 @@ chmod +x "$LIVE/init"
 
 # 3. ISO tree
 rm -rf "$TREE"
-mkdir -p "$TREE"/{boot,isolinux,system360}
+mkdir -p "$TREE"/{boot,isolinux,system786}
 cp "$KERNEL" "$TREE/boot/vmlinuz"
 cp "$INITRD" "$TREE/boot/initrd.img"
-cp "$SQUASH" "$TREE/system360/rootfs.squashfs"
+cp "$SQUASH" "$TREE/system786/rootfs.squashfs"
 cp "$ISOLINUX/isolinux.bin" "$TREE/isolinux/"
 cp "$S360/toolchain/root/usr/lib/syslinux/modules/bios/ldlinux.c32" "$TREE/isolinux/" 2>/dev/null || \
   cp "$S360/toolchain/root/usr/lib/ISOLINUX/ldlinux.c32" "$TREE/isolinux/" 2>/dev/null || true
 
 cat > "$TREE/isolinux/isolinux.cfg" <<'EOF'
-DEFAULT system360
+DEFAULT system786
 PROMPT 1
 TIMEOUT 30
 
-LABEL system360
+LABEL system786
   LINUX /boot/vmlinuz
   INITRD /boot/initrd.img
   APPEND console=ttyS0 console=tty0 rdinit=/init
@@ -85,6 +85,6 @@ xorriso -as mkisofs \
   -no-emul-boot -boot-load-size 4 -boot-info-table \
   -isohybrid-mbr "$ISOLINUX/isohdpfx.bin" \
   -eltorito-alt-boot -e efi.img -no-emul-boot -isohybrid-gpt-basdat \
-  -J -R -V "system360" "$TREE"
+  -J -R -V "system786" "$TREE"
 
 echo "ISO hazırdır: $ISO ($(du -h "$ISO" | cut -f1))"

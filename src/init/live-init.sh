@@ -1,11 +1,11 @@
 #!/bin/sh
-# system360 live init: mount the CD, the squashfs rootfs and an overlay,
+# system786 live init: mount the CD, the squashfs rootfs and an overlay,
 # then switch_root into the full system.
 
 # On failure keep PID 1 alive and, if possible, give a shell on the VGA
 # console.  Never let init exit: that would panic the kernel.
 rescue() {
-    echo "system360: $1"
+    echo "system786: $1"
     if [ -e /dev/tty1 ]; then
         setsid /bin/sh -i </dev/tty1 >/dev/tty1 2>&1 &
     fi
@@ -35,7 +35,7 @@ if ! mount -t iso9660 -o ro /dev/sr0 /cdrom; then
     rescue "CD-ROM mount edilə bilmədi (/dev/sr0)"
 fi
 
-if ! losetup /dev/loop0 /cdrom/system360/rootfs.squashfs; then
+if ! losetup /dev/loop0 /cdrom/system786/rootfs.squashfs; then
     rescue "losetup alınmadı"
 fi
 

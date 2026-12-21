@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the minimal initramfs for system360.
+# Build the minimal initramfs for system786.
 set -euo pipefail
 S360="$(cd "$(dirname "$0")/.." && pwd)"
 R="$S360/build/minimal-rootfs"

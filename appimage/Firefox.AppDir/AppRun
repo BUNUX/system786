@@ -1,4 +1,4 @@
 #!/bin/sh
-# system360 Firefox AppImage entry point
+# system786 Firefox AppImage entry point
 HERE="$(dirname "$(readlink -f "$0")")"
 exec "$HERE/firefox-bin/firefox" "$@"

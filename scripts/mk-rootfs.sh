@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the system360 userland (Ubuntu noble) without sudo, using user
+# Build the system786 userland (Ubuntu noble) without sudo, using user
 # namespaces, then configure it: autologin, X11/Openbox, Firefox AppImage,
 # DHCP networking.
 set -euo pipefail
@@ -31,9 +31,9 @@ fi
 rm -f "$TARGET/etc/ld.so.preload" "$TARGET/usr/lib/chown-shim.so" "$TARGET/usr/sbin/policy-rc.d"
 
 # --- branding / identity ---------------------------------------------------
-echo system360 > "$TARGET/etc/hostname"
+echo system786 > "$TARGET/etc/hostname"
 cat > "$TARGET/etc/issue" <<'EOF'
-system360 \n \l
+system786 \n \l
 EOF
 
 # --- networking (QEMU user-mode NAT: DHCP + DNS 10.0.2.3) -------------------
@@ -80,9 +80,9 @@ chmod +x "$TARGET/root/.xinitrc"
 # Explicit cursor theme + software cursor (VirtualBox VBoxVGA hardware
 # cursor is not visible with the modesetting driver).
 mkdir -p "$TARGET/etc/X11/xorg.conf.d" "$TARGET/root/.config/xfce4/xfconf/xfce-perchannel-xml"
-cat > "$TARGET/etc/X11/xorg.conf.d/20-system360-swcursor.conf" <<'EOF'
+cat > "$TARGET/etc/X11/xorg.conf.d/20-system786-swcursor.conf" <<'EOF'
 Section "Device"
-    Identifier "system360-modeset"
+    Identifier "system786-modeset"
     Driver     "modesetting"
     Option     "SWCursor" "true"
 EndSection

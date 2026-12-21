@@ -1,13 +1,13 @@
-# system360
+# system786
 
 Linux əsaslı hobbî əməliyyat sistemi: **özümüzün qurduğumuz Linux kernel** +
 Ubuntu noble userland + **XFCE** masaüstü + **Firefox AppImage** (MPL-2.0).
 
-![Firefox in system360](docs/firefox-in-vm.png)
+![Firefox in system786](docs/firefox-in-vm.png)
 
 ## Xüsusiyyətlər
 
-- **Kernel:** Linux `7.3.10-system360`, mənbədən qurulur (x86_64)
+- **Kernel:** Linux `7.3.10-system786`, mənbədən qurulur (x86_64)
 - **Userland:** Ubuntu noble (amd64) — systemd, glibc, Xorg
 - **Masaüstü:** XFCE, Firefox, isokotrakk2 mətn redaktoru
 - **Şəbəkə:** NetworkManager + WiFi (`wpa_supplicant`, firmware) və Ethernet
@@ -19,7 +19,7 @@ Ubuntu noble userland + **XFCE** masaüstü + **Firefox AppImage** (MPL-2.0).
 ## Repozitoriya strukturu
 
 ```
-system360/
+system786/
 ├── src/init/          live və minimal init skriptləri
 ├── scripts/           quruluş skriptləri (kernel, rootfs, disk, ISO, QEMU)
 ├── docs/              qeydlər və ekran görüntüləri
@@ -44,8 +44,8 @@ make kernel      # Linux kernel → kernel/src/arch/x86/boot/bzImage
 make initramfs   # busybox initramfs → build/initramfs.cpio.gz
 make appimage    # Firefox AppImage → appimage/Firefox.AppImage
 make rootfs      # Ubuntu noble userland → rootfs/full
-make disk        # rootfs/full → build/system360.img (ext4)
-make iso         # rootfs/full → build/system360.iso (BIOS + UEFI)
+make disk        # rootfs/full → build/system786.img (ext4)
+make iso         # rootfs/full → build/system786.iso (BIOS + UEFI)
 ```
 
 ## İşə salma
@@ -58,7 +58,7 @@ make run       # kernel + disk image, XFCE + Firefox (GUI)
 ISO-dan:
 
 ```bash
-qemu-system-x86_64 -cdrom build/system360.iso -boot d -m 2G
+qemu-system-x86_64 -cdrom build/system786.iso -boot d -m 2G
 ```
 
 və ya ISO-nu VirtualBox-a CD/DVD kimi qoş (EFI istənilən variantda işləyir),

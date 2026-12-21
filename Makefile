@@ -1,4 +1,4 @@
-# system360
+# system786
 #
 # Linux əsaslı hobbî OS: öz qurduğumuz Linux kernel + Ubuntu noble userland
 # + Firefox AppImage. Bütün quruluş sudo-suz (user namespace) aparılır.

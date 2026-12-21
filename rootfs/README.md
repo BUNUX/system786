@@ -7,7 +7,7 @@ The full userland (`rootfs/full/`) is **generated** by
   (no sudo required).
 - Desktop: Xorg + XFCE; WiFi via NetworkManager; Firefox and isokotrakk2
   AppImages.
-- The disk image `build/system360.img` is created from it with
+- The disk image `build/system786.img` is created from it with
   `scripts/mk-disk.sh`.
 
 Init scripts that belong to this project live in `src/init/`.

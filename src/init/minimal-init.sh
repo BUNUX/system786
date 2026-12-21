@@ -1,5 +1,5 @@
 #!/bin/sh
-# system360 minimal init (PID 1)
+# system786 minimal init (PID 1)
 mount -t proc     proc     /proc
 mount -t sysfs    sysfs    /sys
 mount -t devtmpfs devtmpfs /dev
@@ -8,7 +8,7 @@ mount -t devpts   devpts   /dev/pts 2>/dev/null
 
 clear
 echo "=================================================="
-echo "  system360 - Linux-based OS"
+echo "  system786 - Linux-based OS"
 echo "  kernel: $(uname -r)"
 echo "=================================================="
 echo

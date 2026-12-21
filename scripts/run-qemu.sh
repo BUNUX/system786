@@ -1,5 +1,5 @@
 #!/bin/bash
-# Boot system360 in QEMU.
+# Boot system786 in QEMU.
 #   run-qemu.sh minimal  -> kernel + busybox initramfs (serial console)
 #   run-qemu.sh full     -> kernel + Ubuntu rootfs disk + Firefox (GUI)
 set -euo pipefail
@@ -27,7 +27,7 @@ if [ "$MODE" = "minimal" ]; then
     -display none -serial stdio -no-reboot
 fi
 
-DISK="$S360/build/system360.img"
+DISK="$S360/build/system786.img"
 [ -f "$DISK" ] || { echo "disk image yoxdur: $DISK (make disk)"; exit 1; }
 
 # GUI: std VGA (Bochs VBE) + PS/2 klaviatura/siçan. Monitor unix socket

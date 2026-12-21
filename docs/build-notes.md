@@ -1,4 +1,4 @@
-# system360 quruluş qeydləri
+# system786 quruluş qeydləri
 
 Bu sənəd rootfs-in **sudo olmadan** necə qurulduğunu izah edir.
 
@@ -20,7 +20,7 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
 
 - **minimal** (`rootfs/minimal`) — busybox initramfs; kernel/serial testi üçün.
 - **full** (`rootfs/full`) — Ubuntu noble userland, Xorg + Openbox + Firefox
-  AppImage; `system360.img` ext4 disk image kimi yığılır.
+  AppImage; `system786.img` ext4 disk image kimi yığılır.
 
 ## Disk image sahibliyi
 

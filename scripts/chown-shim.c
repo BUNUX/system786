@@ -1,5 +1,5 @@
 /*
- * chown-shim.so - system360 build helper.
+ * chown-shim.so - system786 build helper.
  *
  * In a single-id user namespace only gid 0 is mapped, so chown() to groups
  * like shadow(42) or mail(8) fails with EINVAL and dpkg aborts.  This shim

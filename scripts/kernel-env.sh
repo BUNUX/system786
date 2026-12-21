@@ -1,4 +1,4 @@
-# system360 build environment (no sudo needed)
+# system786 build environment (no sudo needed)
 # Toolchain debs extracted locally under toolchain/root
 S360="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PATH="$S360/toolchain/bin:$S360/toolchain/root/usr/bin:$PATH"

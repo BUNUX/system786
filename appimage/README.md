@@ -1,6 +1,6 @@
 # appimage/
 
-Recipes and licenses for the AppImages shipped with system360.
+Recipes and licenses for the AppImages shipped with system786.
 
 | App | Recipe | License |
 | --- | --- | --- |

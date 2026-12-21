@@ -1,15 +1,15 @@
 #!/bin/bash
-# Boot system360 headless and run commands in the serial-console shell.
+# Boot system786 headless and run commands in the serial-console shell.
 # Usage: vm-console.sh "command 1" "command 2" ...
 set -euo pipefail
 S360="$(cd "$(dirname "$0")/.." && pwd)"
 SOCK="$S360/build/serial.sock"
 KERNEL="$S360/kernel/src/arch/x86/boot/bzImage"
-DISK="$S360/build/system360.img"
+DISK="$S360/build/system786.img"
 WAIT="${WAIT:-45}"
 BOOT_FROM="${BOOT_FROM:-disk}"
 NIC_MODEL="${NIC_MODEL:-e1000}"
-ISO="$S360/build/system360.iso"
+ISO="$S360/build/system786.iso"
 
 if [ "$BOOT_FROM" = "iso" ]; then
   [ -f "$ISO" ] && [ -f "$KERNEL" ] || { echo "kernel/ISO yoxdur"; exit 1; }
