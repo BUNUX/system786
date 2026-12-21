@@ -33,6 +33,17 @@ rootfs:
 iso:
 	$(S360)/scripts/mk-iso.sh
 
+## Split the ISO for GitHub releases (2 GB per-file limit) ---------------
+ISO_BASE ?= system786-v020
+iso-split:
+	cd $(BUILD) && rm -f $(ISO_BASE).z* $(ISO_BASE).zip $(ISO_BASE)-full.zip && \
+	zip -s 1900m $(ISO_BASE).zip system786.iso && \
+	sha256sum system786.iso > $(ISO_BASE).sha256 && ls -lh $(ISO_BASE).z* $(ISO_BASE).zip
+
+## Reassemble the ISO from the split parts -------------------------------
+iso-join:
+	$(S360)/scripts/join-iso.sh $(ISO_BASE) $(BUILD)
+
 ## Bootable ext4 disk image --------------------------------------------
 disk: rootfs
 	$(S360)/scripts/mk-disk.sh
