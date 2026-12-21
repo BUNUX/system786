@@ -1,0 +1,9 @@
+#!/bin/sh
+# isokotrakk2 - simple text editor AppImage entry point
+HERE="$(dirname "$(readlink -f "$0")")"
+if command -v mousepad >/dev/null 2>&1; then
+    exec mousepad "$@"
+elif command -v xterm >/dev/null 2>&1; then
+    exec xterm -e nano "$@"
+fi
+exec nano "$@"

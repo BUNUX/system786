@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=isokotrakk2
+Comment=Simple text editor
+Exec=isokotrakk2
+Icon=isokotrakk2
+Terminal=false
+Categories=Utility;TextEditor;

@@ -1,0 +1,31 @@
+# Build outputs
+build/
+
+# Generated userland (Ubuntu noble rootfs, ~4 GB)
+rootfs/full/
+
+# Upstream Linux source tree (~3 GB)
+kernel/src/
+
+# Locally extracted build toolchain (flex, bison, grub, xorriso, ...)
+toolchain/
+
+# AppImage artifacts (rebuilt from the recipes)
+appimage/*.AppImage
+appimage/*.appimage
+appimage/squashfs-root/
+appimage/firefox-bin/
+appimage/Firefox.AppDir/firefox-bin/
+appimage/*.tar.xz
+
+# Bootable images (published as GitHub releases, not committed)
+*.iso
+*.img
+iso/*.iso
+iso/*.img
+
+# Kernel source archive (re-downloadable)
+kernel/*.tar.xz
+
+# Generated minimal initramfs tree
+rootfs/minimal/

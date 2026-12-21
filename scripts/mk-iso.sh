@@ -1,0 +1,90 @@
+#!/bin/bash
+# Build the bootable system360 ISO:
+#   isolinux (BIOS) -> kernel + live initramfs -> squashfs rootfs on CD
+#   -> overlay -> full XFCE + Firefox system.
+set -euo pipefail
+S360="$(cd "$(dirname "$0")/.." && pwd)"
+source "$S360/scripts/kernel-env.sh"
+BUILD="$S360/build"
+KERNEL="$S360/kernel/src/arch/x86/boot/bzImage"
+SQUASH="$BUILD/rootfs.squashfs"
+INITRD="$BUILD/live-initramfs.cpio.gz"
+TREE="$BUILD/iso-tree"
+ISO="$BUILD/system360.iso"
+ISOLINUX="$S360/toolchain/root/usr/lib/ISOLINUX"
+
+[ -f "$KERNEL" ] || { echo "kernel yoxdur (make kernel)"; exit 1; }
+[ -d "$S360/rootfs/full/etc" ] || { echo "rootfs yoxdur (make rootfs)"; exit 1; }
+
+# 1. squashfs rootfs (kernel has zlib squashfs support)
+# Build inside a user namespace so files are recorded as uid/gid 0 (root).
+if [ ! -f "$SQUASH" ]; then
+  unshare -Ur mksquashfs "$S360/rootfs/full" "$SQUASH" -comp gzip -noappend -processors "$(nproc)"
+fi
+
+# 2. live initramfs (busybox + init)
+LIVE="$BUILD/live-initramfs"
+rm -rf "$LIVE"
+mkdir -p "$LIVE"/{bin,dev,proc,sys,tmp,etc}
+cp /usr/bin/busybox "$LIVE/bin/busybox"
+chmod +x "$LIVE/bin/busybox"
+for app in sh mount umount mkdir sleep switch_root echo cat ls losetup setsid; do
+  ln -sf /bin/busybox "$LIVE/bin/$app"
+done
+cp "$S360/src/init/live-init.sh" "$LIVE/init"
+chmod +x "$LIVE/init"
+(cd "$LIVE" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -9 > "$INITRD")
+
+# 3. ISO tree
+rm -rf "$TREE"
+mkdir -p "$TREE"/{boot,isolinux,system360}
+cp "$KERNEL" "$TREE/boot/vmlinuz"
+cp "$INITRD" "$TREE/boot/initrd.img"
+cp "$SQUASH" "$TREE/system360/rootfs.squashfs"
+cp "$ISOLINUX/isolinux.bin" "$TREE/isolinux/"
+cp "$S360/toolchain/root/usr/lib/syslinux/modules/bios/ldlinux.c32" "$TREE/isolinux/" 2>/dev/null || \
+  cp "$S360/toolchain/root/usr/lib/ISOLINUX/ldlinux.c32" "$TREE/isolinux/" 2>/dev/null || true
+
+cat > "$TREE/isolinux/isolinux.cfg" <<'EOF'
+DEFAULT system360
+PROMPT 1
+TIMEOUT 30
+
+LABEL system360
+  LINUX /boot/vmlinuz
+  INITRD /boot/initrd.img
+  APPEND console=ttyS0 console=tty0 rdinit=/init
+EOF
+
+# 4. UEFI boot image (GRUB standalone inside a FAT El Torito image)
+EFI_IMG="$BUILD/efi.img"
+GRUB_CFG="$BUILD/grub.cfg"
+GRUB_MODDIR="$S360/toolchain/root/usr/lib/grub/x86_64-efi"
+cat > "$GRUB_CFG" <<'EOF'
+# Boot directly - no menu, no timeout.
+search --file --set=root /boot/vmlinuz
+linux /boot/vmlinuz console=tty0 rdinit=/init
+initrd /boot/initrd.img
+boot
+EOF
+rm -f "$EFI_IMG" "$BUILD/BOOTX64.EFI"
+mkfs.vfat -C -n EFI "$EFI_IMG" 8192 >/dev/null
+mmd -i "$EFI_IMG" ::/EFI ::/EFI/BOOT
+grub-mkstandalone -O x86_64-efi -o "$BUILD/BOOTX64.EFI" \
+  --directory="$GRUB_MODDIR" \
+  --modules="linux normal part_gpt part_msdos iso9660 fat search configfile" \
+  "boot/grub/grub.cfg=$GRUB_CFG"
+mcopy -i "$EFI_IMG" "$BUILD/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
+cp "$EFI_IMG" "$TREE/efi.img"
+
+# 5. build the ISO (BIOS via isolinux + UEFI via efi.img)
+xorriso -as mkisofs \
+  -o "$ISO" \
+  -b isolinux/isolinux.bin \
+  -c isolinux/boot.cat \
+  -no-emul-boot -boot-load-size 4 -boot-info-table \
+  -isohybrid-mbr "$ISOLINUX/isohdpfx.bin" \
+  -eltorito-alt-boot -e efi.img -no-emul-boot -isohybrid-gpt-basdat \
+  -J -R -V "system360" "$TREE"
+
+echo "ISO hazırdır: $ISO ($(du -h "$ISO" | cut -f1))"
