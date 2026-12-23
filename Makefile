@@ -9,7 +9,7 @@ BUILD := $(S360)/build
 KSRC  := $(S360)/kernel/src
 KOUT  := $(KSRC)/arch/x86/boot/bzImage
 
-.PHONY: all kernel initramfs appimage rootfs disk run run-min clean distclean
+.PHONY: all kernel initramfs appimage rootfs iso iso-split iso-join disk run run-min clean distclean
 
 all: kernel initramfs appimage
 

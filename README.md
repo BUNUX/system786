@@ -28,7 +28,12 @@ Ubuntu noble userland + **COSMIC** masaüstü (Wayland) + **Firefox AppImage** (
   işləyən sistemdə `live` hesabı `sudo` üçün `sudo` qrupundadır
 - **VM qrafikası:** `/etc/environment`-də `WGPU_BACKEND=gl` təyin olunub — llvmpipe
   Vulkan `shaderFloat16` dəstəkləmədiyi üçün COSMIC (iced/wgpu) tətbiqləri OpenGL
-  backend ilə işləyir (xüsusilə QEMU/VirtualBox kimi VM-lərdə)
+  backend ilə işləyir. `bochs-drm` (QEMU std VGA), `simpledrm` (UEFI framebuffer),
+  `virtio-gpu`, `vmwgfx` və `vboxvideo` dəstəklənir
+- **QEMU sürəti:** `make run` KVM əlçatan olduqda avtomatik `-enable-kvm -cpu host`
+  işlədir. KVM olmadan (TCG) COSMIC-in proqram renderi çox yavaşdır və girişdən
+  sonra ekran bir neçə dəqiqə boş/qara qala bilər. Firefox sessiya başlayandan
+  ~10 saniyə sonra açılır ki, əvvəlcə panel/dock görünsün
 
 ## Giriş və hesablar
 
@@ -90,8 +95,10 @@ make run       # kernel + disk image, COSMIC + Firefox (GUI, emulyasiya olunmuş
 ISO-dan:
 
 ```bash
-qemu-system-x86_64 -cdrom build/system786.iso -boot d -m 2G
+qemu-system-x86_64 -enable-kvm -cpu host -cdrom build/system786.iso -boot d -m 2G
 ```
+
+(KVM olmayan hostda `-enable-kvm -cpu host` hissəsini çıxarın; TCG ilə yavaş işləyəcək.)
 
 və ya ISO-nu VirtualBox-a CD/DVD kimi qoş (EFI istənilən variantda işləyir),
 yaxud USB-yə yazıb real maşından boot et (Secure Boot söndürülməlidir).

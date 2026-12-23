@@ -203,12 +203,21 @@ rm -f  "$TARGET/etc/X11/xorg.conf.d/20-system786-swcursor.conf" \
        "$TARGET/root/.config/autostart/nm-applet.desktop"
 
 # Firefox starts with the COSMIC session for every user (system XDG autostart).
+# Delay it a little so cosmic-comp/panel/dock (software GL in VMs) render first;
+# starting Firefox immediately makes login look frozen on a black screen.
+install -d "$TARGET/usr/local/bin"
+cat > "$TARGET/usr/local/bin/firefox-autostart" <<'EOF'
+#!/bin/sh
+sleep 10
+exec /opt/firefox/Firefox.AppImage "$@"
+EOF
+chmod 0755 "$TARGET/usr/local/bin/firefox-autostart"
 mkdir -p "$TARGET/etc/xdg/autostart"
 cat > "$TARGET/etc/xdg/autostart/firefox-appimage.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Firefox
-Exec=/opt/firefox/Firefox.AppImage
+Exec=/usr/local/bin/firefox-autostart
 Terminal=false
 EOF
 rm -f "$TARGET/root/.config/autostart/firefox-appimage.desktop"

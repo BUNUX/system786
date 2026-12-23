@@ -30,6 +30,17 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
   `SHADER_FLOAT16_IN_FLOAT32` şader xətası ilə çökür. `pam_env` bu dəyəri login
   shell-inə, `start-cosmic` isə systemd user mühitinə ötürür; buna görə bütün
   COSMIC tətbiqləri OpenGL backend ilə işləyir.
+- Kernel-də `DRM_BOCHS`, `DRM_SIMPLEDRM`, `FB_EFI`, `DRM_QXL`, `DRM_CIRRUS_QEMU`
+  də əlavə edilib. QEMU-nun default `std` VGA-sı (`bochs-drm`) əvvəl `/dev/dri`
+  yaratmırdı və `cosmic-greeter` sessiya yarada bilmədən çıxırdı; indi həm
+  `-vga std`, həm də `-vga virtio` ilə işləyir.
+- `scripts/run-qemu.sh` `/dev/kvm` əlçatandırsa avtomatik KVM istifadə edir.
+  KVM-siz TCG rejimində pəncərə ölçüsü 1024x768-ə endirilir və xəbərdarlıq
+  çap olunur; llvmpipe render yenə də çox yavaşdır, `live` girişindən sonra
+  qara ekran bir neçə dəqiqə davam edə bilər.
+- Firefox autostart `firefox-autostart` wrapper-i ilə ~10 saniyə gecikdirilir.
+  İlk girişdə `cosmic-comp`/`cosmic-panel`/`cosmic-bg` proqram renderi ilə
+  şaderləri qurarkən Firefox CPU-nu tutmasın və panel/dock tez görünsün.
 
 ## Giriş ekranı, hesablar və parol
 
@@ -74,7 +85,8 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
   və COSMIC Background konfiqi (`all`, `same-on-all=true`) sistem default-u,
   `root` və `live` üçün əsas, `Dark`, `Light` ID-lərinə yazılır.
 - Firefox AppImage `/etc/xdg/autostart/firefox-appimage.desktop` vasitəsilə
-  bütün istifadəçilərin COSMIC sessiyasında avtomatik başlayır.
+  bütün istifadəçilərin COSMIC sessiyasında avtomatik başlayır
+  (`/usr/local/bin/firefox-autostart` əvvəlcə 10 saniyə gözləyir).
 
 ## Profillər
 
