@@ -23,4 +23,5 @@ Bootable ISO images are **build artifacts** and are not committed to git.
   survive reboot. Without it, changes live in a 3 GB RAM tmpfs and are lost
   on shutdown.
 - For distribution, attach the ISO to a **GitHub Release** instead of
-  committing it (it is larger than GitHub's file limit; use `make iso-split`).
+  committing it (it is larger than GitHub's file limit; use `make iso-split`,
+  which produces `system786-v0.30.0.z*` parts and a `.sha256` file).

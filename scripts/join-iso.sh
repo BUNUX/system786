@@ -3,13 +3,13 @@
 # (BASE.z01, BASE.z02, ..., BASE.zip).
 #
 #   ./join-iso.sh [BASE_NAME] [DIR]
-#   ./join-iso.sh system786-v020
-#   ./join-iso.sh system786-v020 ~/Downloads
+#   ./join-iso.sh system786-v0.30.0
+#   ./join-iso.sh system786-v0.30.0 ~/Downloads
 #
 # The ISO is verified against BASE.sha256 when that file is present.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-BASE="${1:-system786-v020}"
+BASE="${1:-system786-v0.30.0}"
 DIR="${2:-$HERE}"
 ISO_NAME="${ISO_NAME:-system786.iso}"
 

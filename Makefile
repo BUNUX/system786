@@ -41,7 +41,7 @@ iso:
 	$(S360)/scripts/mk-iso.sh
 
 ## Split the ISO for GitHub releases (2 GB per-file limit) ---------------
-ISO_BASE ?= system786-v020
+ISO_BASE ?= system786-v0.30.0
 iso-split:
 	cd $(BUILD) && rm -f $(ISO_BASE).z* $(ISO_BASE).zip $(ISO_BASE)-full.zip && \
 	zip -s 1900m $(ISO_BASE).zip system786.iso && \

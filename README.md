@@ -1,4 +1,4 @@
-# system786
+# system786 v0.30.0
 
 Linux əsaslı hobbî əməliyyat sistemi: **özümüzün qurduğumuz Linux kernel** +
 Ubuntu noble userland + **COSMIC** masaüstü (Wayland) + **Firefox AppImage** (MPL-2.0).
