@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the bootable system786 ISO:
 #   isolinux (BIOS) -> kernel + live initramfs -> squashfs rootfs on CD
-#   -> overlay -> full XFCE + Firefox system.
+#   -> overlay -> full COSMIC + Firefox system.
 set -euo pipefail
 S360="$(cd "$(dirname "$0")/.." && pwd)"
 source "$S360/scripts/kernel-env.sh"
@@ -28,7 +28,7 @@ rm -rf "$LIVE"
 mkdir -p "$LIVE"/{bin,dev,proc,sys,tmp,etc}
 cp /usr/bin/busybox "$LIVE/bin/busybox"
 chmod +x "$LIVE/bin/busybox"
-for app in sh mount umount mkdir sleep switch_root echo cat ls losetup setsid; do
+for app in sh mount umount mkdir sleep switch_root echo cat ls losetup setsid chown; do
   ln -sf /bin/busybox "$LIVE/bin/$app"
 done
 cp "$S360/src/init/live-init.sh" "$LIVE/init"

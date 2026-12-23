@@ -17,4 +17,20 @@ SIZE="${SIZE:-6G}"
 rm -f "$IMG"
 truncate -s "$SIZE" "$IMG"
 unshare -Ur mke2fs -q -F -t ext4 -L system786 -d "$ROOTFS" "$IMG"
+
+# The build namespace maps only one id, so mke2fs sees every file as root.
+# Give the live user's home back to uid/gid 1000 inside the image.
+if [ -d "$ROOTFS/home/live" ]; then
+  CMDS="$S360/build/chown-live.debugfs"
+  : > "$CMDS"
+  while IFS= read -r rel; do
+    if [ -n "$rel" ]; then path="/home/live/$rel"; else path="/home/live"; fi
+    printf 'set_inode_field "%s" uid 1000\nset_inode_field "%s" gid 1000\n' \
+      "$path" "$path" >> "$CMDS"
+  done < <(find "$ROOTFS/home/live" -printf '%P\n')
+  debugfs -w -f "$CMDS" "$IMG" >/dev/null 2>&1
+  rm -f "$CMDS"
+  e2fsck -fy "$IMG" >/dev/null 2>&1 || true
+fi
+
 echo "disk image: $IMG ($(du -h "$IMG" | cut -f1) faktiki, $SIZE nominal)"

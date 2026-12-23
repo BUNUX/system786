@@ -50,6 +50,10 @@ if ! mount -t overlay -o lowerdir=/lower,upperdir=/overlay/upper,workdir=/overla
     rescue "overlay mount edilə bilmədi"
 fi
 
+# The squashfs is built in a single-id user namespace, so /home/live is
+# recorded as root:root. Give it back to the live user (uid/gid 1000).
+chown -R 1000:1000 /newroot/home/live 2>/dev/null || true
+
 mount --move /proc /newroot/proc
 mount --move /sys  /newroot/sys
 mount --move /dev  /newroot/dev

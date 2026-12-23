@@ -30,10 +30,19 @@ fi
 DISK="$S360/build/system786.img"
 [ -f "$DISK" ] || { echo "disk image yoxdur: $DISK (make disk)"; exit 1; }
 
+# Emulated Intel HDA so the guest always has a sound card. Use the host
+# PulseAudio/PipeWire server when available; otherwise attach a dummy backend.
+AUDIO_OPTS=(-audiodev none,id=snd0)
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if command -v qemu-system-x86_64 >/dev/null 2>&1 && [ -S "$RUNTIME_DIR/pulse/native" ]; then
+  AUDIO_OPTS=(-audiodev pa,id=snd0)
+fi
+
 # GUI: std VGA (Bochs VBE) + PS/2 klaviatura/siçan. Monitor unix socket
 # vasitəsilə ekran görüntüsü (screendump) də götürmək olar.
 exec qemu-system-x86_64 "${QEMU_ARGS[@]}" \
   -drive "file=$DISK,format=raw,if=virtio" \
   -append "root=/dev/vda rw console=ttyS0 console=tty0 loglevel=4" \
   -vga virtio -display gtk \
+  "${AUDIO_OPTS[@]}" -device intel-hda -device hda-duplex,audiodev=snd0 \
   -serial mon:stdio -no-reboot

@@ -1,7 +1,7 @@
 # system786
 #
 # Linux əsaslı hobbî OS: öz qurduğumuz Linux kernel + Ubuntu noble userland
-# + Firefox AppImage. Bütün quruluş sudo-suz (user namespace) aparılır.
+# + COSMIC (Wayland) + Firefox AppImage. Bütün quruluş sudo-suz (user namespace) aparılır.
 
 SHELL := /bin/bash
 S360  := $(CURDIR)
