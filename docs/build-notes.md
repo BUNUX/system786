@@ -88,12 +88,135 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
   bütün istifadəçilərin COSMIC sessiyasında avtomatik başlayır
   (`/usr/local/bin/firefox-autostart` əvvəlcə 10 saniyə gözləyir).
 
+## Real kompüter: GPU drayverləri, firmware və kernel modulları
+
+- Kernel `7.3.10-system786` əvvəlki kimi x86_64 üçün mənbədən qurulur, lakin
+  indi GPU/WiFi/Bluetooth/səs drayverləri **yüklənə bilən modul (`=m`)** kimi
+  yığılır: `amdgpu` (AMD GCN/RDNA, SI/CIK, Display Core, `amdkfd`),
+  `radeon`, `nouveau` (NVIDIA Turing/Ampere/Ada GSP daxil), Intel `i915` və
+  `xe`, səs (`snd-hda-intel`, `snd-usb-audio`), WiFi (Intel `iwlwifi`,
+  MediaTek `mt76`, Realtek `rtw89`/`rtw88`/`rtl8xxxu`, Atheros
+  `ath10k`/`ath11k`/`ath12k`, Broadcom `brcmfmac`, ...) və Bluetooth
+  (`btusb`, `btintel`, ...). Yaddaş, USB, ISO9660, SquashFS, OverlayFS, loop
+  və NVMe boot drayverləri `=y` (built-in) saxlanılır ki, initramfs rootfs-i
+  hər cihazda aça bilsin.
+- `make kernel` həm `bzImage`, həm `modules` qurur, sonra
+  `INSTALL_MOD_STRIP=1 modules_install` ilə modulları
+  `build/kernel-modules/lib/modules/7.3.10-system786/`-ə yazır.
+- `make rootfs` `build/kernel-modules`-i `rootfs/full/lib/modules/`-ə köçürür
+  (`depmod` `modules.dep` faylı ilə), `/boot/config-7.3.10-system786` və
+  `/boot/System.map-7.3.10-system786` fayllarını da yazır; sistem
+  `switch_root`-dan sonra udev modulları rootfs-dəki `/lib/firmware` ilə
+  yükləyir.
+- Firmware: Rootfs-də Pop!_OS `linux-firmware` ağacı (AMD `amdgpu`, NVIDIA
+  `nvidia/<chip>` GSP/ACR/GR blokları, Intel, WiFi, Bluetooth),
+  multiverse-dən kiçik `nouveau-firmware` (köhnə NVIDIA `nv40`–`nvac`) və
+  WiFi ölkə limitləri üçün `wireless-regdb` (`regulatory.db`) var.
+  Xüsusi NVIDIA proprietary drayveri qurulmur; açıq mənbə `nouveau`+NVK
+  istifadə olunur. UEFI-də **Secure Boot söndürülməlidir** (imzasız modullar).
+- Kernel-də USB veb-kameralar üçün `MEDIA_SUPPORT=m`, `VIDEO_DEV=m`,
+  `MEDIA_USB_SUPPORT=y`, `MEDIA_CAMERA_SUPPORT=y`, `USB_VIDEO_CLASS=m`
+  (UVC) və `USB_VIDEO_CLASS_INPUT_EVDEV=y` aktivdir.
+
+## Oyun və multimedia stack-i
+
+- `scripts/mk-rootfs.sh` i386 arxitekturasını `dpkg --add-architecture i386`
+  ilə əlavə edir və `multiverse` cibini `sources.list`-ə yazır.
+- Quraşdırılanlar: Steam (`steam-installer` + tövsiyə olunan 32-bit
+  `steam-libs:i386`), Lutris, Wine (`wine`, `wine64`, `wine32:i386`),
+  winetricks, GameMode, MangoHud, `vulkan-tools`, `mesa-utils`, `vainfo`;
+  i386 Mesa/OpenGL/EGL/GBM/Vulkan kitabxanaları (`libgl1-mesa-dri:i386`,
+  `mesa-vulkan-drivers:i386`, `libvulkan1:i386`, ...), VA-API sürücüləri,
+  FFmpeg + əlavə kodeklər, GStreamer libav/vaapi/plugins-good/bad,
+  `xdg-desktop-portal` + GTK backend, `ntfs-3g`, `exfatprogs` və pulsuz
+  oyunlar **SuperTuxKart** + **OpenArena**.
+- Kernel-də geympley controllerləri: `JOYSTICK_XPAD`, `HID_PLAYSTATION`
+  (FF/LED), `HID_SONY`, `HID_STEAM`, `HID_NINTENDO`, `HID_MICROSOFT`,
+  `HID_LOGITECH*`, `UHID`, `INPUT_FF_MEMLESS`, `LEDS_CLASS_MULTICOLOR`.
+- `CONFIG_USER_NS=y` və `FUSE_FS=y` aktivdir (Steam bubblewrap/AppImage).
+- Yeniləmə markerləri: `/etc/system786-gaming-stack` və
+  `/etc/system786-camera-stack`. Köhnə rootfs-də `make rootfs` yalnız əskik
+  bloku işlədir. Bütün chroot apt/dpkg çağırışları zamanı `chown-shim.so`
+  `/etc/ld.so.preload` vasitəsilə aktiv saxlanılır (əks halda `dbus` kimi
+  paketlərin `root:messagebus`/`root:adm` chown-u `EINVAL` verir) və sonda
+  silinir.
+
+## SSD-yə quraşdırma (live USB olmadan boot)
+
+- Live sistemdə `/usr/local/bin/system786-installer-gui` (GTK4, tətbiq
+  menyusunda **system786 Quraşdırıcı**) və `/usr/local/bin/system786-install`
+  (CLI) var. Live ISO-da `live-init` `/cdrom` mount-unu
+  `/opt/system786-live/cdrom` altına köçürür ki, quraşdırıcı
+  `system786/rootfs.squashfs` və `boot/vmlinuz`-a çata bilsin.
+- Quraşdırıcı hədəf diski yoxlayır (live media diski, cari root diski, loop/sr
+  qadağandır), bağlı bölmələri unmount edir, `wipefs`/`sgdisk` ilə GPT yazır:
+  1. 1 MiB BIOS boot (`ef02`) — legacy BIOS GRUB üçün;
+  2. 512 MiB EFI System (`ef00`, FAT32) — UEFI GRUB + fallback üçün;
+  3. qalan hissə ext4 (`system786`) — root fayl sistemi.
+- `unsquashfs` ilə `rootfs.squashfs` birbaşa hədəfə açılır (installed
+  sistemdən işlədildikdə isə cari root `rsync` ilə köçürülür), `/home/live`
+  yenidən uid/gid 1000 olur, `/etc/fstab` UUID-lərlə yazılır,
+  `/boot/vmlinuz-7.3.10-system786` kopyalanır, `update-initramfs -c -k ...`
+  ilə initramfs yaradılır və `grub-mkconfig` konfiqurasiya hazırlayır.
+- Bootloader: `grub-install --target=i386-pc` (BIOS) və
+  `--target=x86_64-efi` (UEFI, NVRAM varsa `efibootmgr` qeydi + hər halda
+  `--removable` ilə `EFI/BOOT/BOOTX64.EFI`). UEFI-də Secure Boot söndürülməli,
+  çünki imzasız GRUB/kernel istifadə olunur. Sistemin öz root drayverləri
+  (`ext4`, `NVMe`, `AHCI/SATA`, `virtio-blk`, `USB storage`, `devtmpfs`)
+  kernel-də built-in olduğu üçün initramfs alınmasa belə kernel birbaşa
+  `root=UUID=...` ilə açıla bilir.
+- Live sessiyada quraşdırıcı avtomatik açılır (yalnız
+  `/opt/system786-live/cdrom` mövcud olanda; SSD-dən boot edən sistemdə
+  açılmır). `live` istifadəçisi üçün `/etc/sudoers.d/system786-installer`
+  yalnız `/usr/local/bin/system786-install` əmrini parolsuz işlətməyə icazə
+  verir (quraşdırma və `--reboot`).
+- Lazımi rootfs paketləri: `initramfs-tools`, `busybox-initramfs`,
+  `grub-common`, `grub2-common`, `grub-pc-bin`, `grub-efi-amd64-bin`,
+  `gdisk`, `parted`, `dosfstools`, `rsync`, `efibootmgr`, `squashfs-tools`.
+  Marker: `/etc/system786-installer-stack`; köhnə rootfs-də `make rootfs`
+  yalnız əskik paketləri və skriptləri əlavə edir.
+
+## Kamera və QR kod oxuyucu
+
+- `/usr/local/bin/system786-qr-scanner` (`scripts/system786-qr-scanner.py`)
+  GTK4 + GStreamer ilə veb-kamera preview-u göstərir, kadrları `zbarimg` ilə
+  QR/barkod kimi oxuyur, nəticəni kopyalamaq, URL/fayl açmaq və şəkildən
+  oxumaq imkanı verir. Tətbiq menyusunda adı **system786 QR Kod Oxuyucu**-dur.
+- Paketlər: `zbar-tools`, `guvcview`, `v4l-utils`, `qrencode`, `python3-gi`,
+  `python3-gi-cairo`, `python3-pil`, `gir1.2-gtk-4.0`,
+  `gir1.2-gdkpixbuf-2.0`, `gir1.2-gstreamer-1.0`,
+  `gir1.2-gst-plugins-base-1.0`, `gstreamer1.0-tools`,
+  `gstreamer1.0-plugins-base(-apps)`, `gstreamer1.0-plugins-good`,
+  `gstreamer1.0-libav`.
+- `live` istifadəçisi `video` qrupundadır; USB UVC kameralar avtomatik
+  `/dev/video*` kimi görünür.
+
+## Live init, media axtarışı və persistence
+
+- `src/init/live-init.sh` `/dev/sr0` ilə yanaşı `/sys/class/block/*`
+  siyahısından bütün blok cihazları/partitionları (`sda*`, `nvme*`, `mmcblk*`,
+  `dm-*`) yoxlayır və içində `/system786/rootfs.squashfs` olan ISO9660 media-nı
+  tapana qədər qısa fasilələrlə gözləyir. Bu, CD/DVD, Ventoy və `dd` ilə
+  yazılmış USB/disk boot-u əhatə edir.
+- Persistence: əgər `findfs LABEL=system786-persist` ilə ext4 bölmə tapılarsa,
+  `/persist`-ə mount edilib overlay-in `upperdir`/`workdir`-i kimi istifadə
+  olunur; `Steam` oyunları, Wine/Lutris prefix-ləri və parametrlər rebootdan
+  sonra qalır. Bölmə yoxdursa 3 GB tmpfs overlay işləyir (dəyişikliklər
+  itir). Persistence bölməsi yaratmaq:
+  `sudo mkfs.ext4 -L system786-persist /dev/sdXn`.
+- `scripts/mk-disk.sh` default disk ölçüsü 20G-dir (`SIZE=32G make disk` ilə
+  böyütmək olar). `scripts/mk-iso.sh` isolinux konfiqində `PROMPT 0` ilə
+  BIOS-da avtomatik boot edir; UEFI GRUB da menyusuz boot edir.
+- Initramfs-də busybox applet-ləri (`findfs`, `losetup`, `switch_root`,
+  `chown`, ...) symlink olunur; `blkid` busybox-da yoxdur, ona görə label
+  axtarışı `findfs` ilə edilir.
+
 ## Profillər
 
 - **minimal** (`rootfs/minimal`) — busybox initramfs; kernel/serial testi üçün.
 - **full** (`rootfs/full`) — Ubuntu noble userland + Pop!_OS COSMIC Wayland
-  masaüstü + PipeWire audio + Firefox AppImage; `system786.img` ext4 disk image
-  kimi yığılır.
+  masaüstü + PipeWire audio + Firefox AppImage + Steam/Wine/Lutris/oyunlar +
+  kamera/QR stack + GPU/firmware; `system786.img` ext4 disk image kimi yığılır.
 
 ## Disk image sahibliyi
 

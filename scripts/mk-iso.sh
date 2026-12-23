@@ -18,7 +18,9 @@ ISOLINUX="$S360/toolchain/root/usr/lib/ISOLINUX"
 
 # 1. squashfs rootfs (kernel has zlib squashfs support)
 # Build inside a user namespace so files are recorded as uid/gid 0 (root).
-if [ ! -f "$SQUASH" ]; then
+# Rebuild whenever the rootfs is newer than the existing image.
+if [ ! -f "$SQUASH" ] || [ -n "$(find "$S360/rootfs/full" -newer "$SQUASH" -print -quit 2>/dev/null)" ]; then
+  rm -f "$SQUASH"
   unshare -Ur mksquashfs "$S360/rootfs/full" "$SQUASH" -comp gzip -noappend -processors "$(nproc)"
 fi
 
@@ -28,7 +30,7 @@ rm -rf "$LIVE"
 mkdir -p "$LIVE"/{bin,dev,proc,sys,tmp,etc}
 cp /usr/bin/busybox "$LIVE/bin/busybox"
 chmod +x "$LIVE/bin/busybox"
-for app in sh mount umount mkdir sleep switch_root echo cat ls losetup setsid chown; do
+for app in sh mount umount mkdir sleep switch_root echo cat ls losetup setsid chown touch findfs df; do
   ln -sf /bin/busybox "$LIVE/bin/$app"
 done
 cp "$S360/src/init/live-init.sh" "$LIVE/init"
@@ -47,7 +49,7 @@ cp "$S360/toolchain/root/usr/lib/syslinux/modules/bios/ldlinux.c32" "$TREE/isoli
 
 cat > "$TREE/isolinux/isolinux.cfg" <<'EOF'
 DEFAULT system786
-PROMPT 1
+PROMPT 0
 TIMEOUT 30
 
 LABEL system786
@@ -85,6 +87,7 @@ xorriso -as mkisofs \
   -no-emul-boot -boot-load-size 4 -boot-info-table \
   -isohybrid-mbr "$ISOLINUX/isohdpfx.bin" \
   -eltorito-alt-boot -e efi.img -no-emul-boot -isohybrid-gpt-basdat \
-  -J -R -V "system786" "$TREE"
+  -iso-level 3 -J -R -V "system786" "$TREE"
 
 echo "ISO hazırdır: $ISO ($(du -h "$ISO" | cut -f1))"
+rm -rf "$TREE"

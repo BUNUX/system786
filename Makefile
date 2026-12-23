@@ -14,8 +14,15 @@ KOUT  := $(KSRC)/arch/x86/boot/bzImage
 all: kernel initramfs appimage
 
 ## Kernel ---------------------------------------------------------------
+# Kernel image + loadable modules (real-hardware drivers need to load after
+# switch_root so they can read /lib/firmware from the rootfs).
+KERNEL_MODULES := $(BUILD)/kernel-modules
+
 kernel:
-	cd $(KSRC) && source $(S360)/scripts/kernel-env.sh && make -j$$(nproc) bzImage
+	cd $(KSRC) && source $(S360)/scripts/kernel-env.sh && make -j$$(nproc) bzImage modules
+	rm -rf $(KERNEL_MODULES)
+	cd $(KSRC) && source $(S360)/scripts/kernel-env.sh && make INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH=$(KERNEL_MODULES) modules_install
+	rm -f $(KERNEL_MODULES)/lib/modules/*/build $(KERNEL_MODULES)/lib/modules/*/source
 
 ## Minimal initramfs ----------------------------------------------------
 initramfs:

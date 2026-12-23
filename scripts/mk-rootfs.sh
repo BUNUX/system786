@@ -28,17 +28,23 @@ if [ ! -d "$TARGET/etc" ]; then
     noble "$TARGET" http://apt.pop-os.org/ubuntu
 fi
 
-# The shim was only needed while packages were being installed.
-rm -f "$TARGET/etc/ld.so.preload" "$TARGET/usr/lib/chown-shim.so" "$TARGET/usr/sbin/policy-rc.d"
+# Single-id user namespaces cannot represent groups such as shadow(42),
+# messagebus or adm, so dpkg/apt chown calls would fail with EINVAL.  Keep the
+# chown shim preloaded during every chroot apt/dpkg run and remove it at the
+# end.  policy-rc.d stops postinst scripts from starting services in chroot.
+install -Dm0644 "$S360/build/chown-shim.so" "$TARGET/usr/lib/chown-shim.so"
+echo /usr/lib/chown-shim.so > "$TARGET/etc/ld.so.preload"
+printf '#!/bin/sh\nexit 101\n' > "$TARGET/usr/sbin/policy-rc.d"
+chmod 0755 "$TARGET/usr/sbin/policy-rc.d"
 
-# Make sure the Ubuntu update/security pockets are present (libllvm20 for the
-# Pop!_OS Mesa build comes from noble-updates).
-if ! grep -q 'noble-updates' "$TARGET/etc/apt/sources.list"; then
-  cat >> "$TARGET/etc/apt/sources.list" <<'EOF'
-deb http://apt.pop-os.org/ubuntu noble-updates main universe
-deb http://apt.pop-os.org/ubuntu noble-security main universe
+# Ubuntu sources: updates/security + multiverse (firmware, games, 32-bit
+# libraries).  Rewrite deterministically so previously built rootfs trees
+# also pick up the multiverse pocket.
+cat > "$TARGET/etc/apt/sources.list" <<'EOF'
+deb http://apt.pop-os.org/ubuntu noble main universe multiverse
+deb http://apt.pop-os.org/ubuntu noble-updates main universe multiverse
+deb http://apt.pop-os.org/ubuntu noble-security main universe multiverse
 EOF
-fi
 
 # --- Pop!_OS release repository (COSMIC desktop packages) ------------------
 if [ ! -f "$TARGET/etc/apt/sources.list.d/pop-os-release.list" ]; then
@@ -51,7 +57,7 @@ fi
 
 # --- desktop + applications (inside the user namespace) --------------------
 if [ ! -x "$TARGET/usr/bin/cosmic-session" ]; then
-  cp /etc/resolv.conf "$TARGET/etc/resolv.conf"
+  cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
   unshare -Ur chroot "$TARGET" /bin/bash -c '
     set -e
     export DEBIAN_FRONTEND=noninteractive
@@ -64,7 +70,7 @@ if [ ! -x "$TARGET/usr/bin/cosmic-session" ]; then
       bluez blueman network-manager network-manager-gnome wpasupplicant iw \
       rustc cargo lua5.4 openjdk-21-jdk \
       libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3 \
-      cryptsetup zenity 7zip || true
+      cryptsetup zenity 7zip linux-firmware wireless-regdb nouveau-firmware || true
     # network-manager-openvpn postinst tries to create a user/group; single-id
     # user namespaces cannot chown to those ids, so neutralise that script.
     if [ -f /var/lib/dpkg/info/network-manager-openvpn.postinst ]; then
@@ -74,6 +80,101 @@ if [ ! -x "$TARGET/usr/bin/cosmic-session" ]; then
     dpkg --configure -a
     apt-get -o APT::Sandbox::User=root clean
   '
+fi
+
+# --- gaming + multimedia stack ---------------------------------------------
+# Runs on existing rootfs trees too, so upgrading a v0.20 rootfs with
+# `make rootfs` adds the 32-bit userspace, Vulkan/OpenGL drivers, Wine/Lutris,
+# Steam, GameMode/MangoHud, VA-API video acceleration and a few free games.
+if ! unshare -Ur chroot "$TARGET" dpkg --print-foreign-architectures | grep -qx i386; then
+  unshare -Ur chroot "$TARGET" dpkg --add-architecture i386
+fi
+
+if [ ! -f "$TARGET/etc/system786-gaming-stack" ]; then
+  cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
+  unshare -Ur chroot "$TARGET" /bin/bash -c '
+    set -e
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -o APT::Sandbox::User=root update
+    apt-get -o APT::Sandbox::User=root -y -f install
+    # NOTE: no linux-firmware here; it is installed by the desktop block on a
+    # fresh rootfs and is already present in existing images.
+    apt-get -o APT::Sandbox::User=root -y --no-install-recommends install \
+      lutris wine wine64 wine32:i386 winetricks \
+      gamemode mangohud \
+      libgl1-mesa-dri:i386 libglx-mesa0:i386 libegl-mesa0:i386 libegl1:i386 \
+      libgbm1:i386 mesa-vulkan-drivers:i386 libvulkan1:i386 libgl1:i386 \
+      libasound2-plugins libasound2-plugins:i386 \
+      vulkan-tools mesa-utils vainfo va-driver-all mesa-va-drivers \
+      i965-va-driver intel-media-va-driver \
+      ffmpeg libavcodec-extra60 \
+      gstreamer1.0-libav gstreamer1.0-vaapi \
+      gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+      xdg-desktop-portal xdg-desktop-portal-gtk \
+      supertuxkart openarena \
+      ntfs-3g exfatprogs nouveau-firmware
+    # Steam pulls its 32-bit dependencies via recommends (steam-libs:i386).
+    apt-get -o APT::Sandbox::User=root -y install \
+      steam-installer steam-devices
+    apt-get -o APT::Sandbox::User=root clean
+  '
+  touch "$TARGET/etc/system786-gaming-stack"
+fi
+
+# --- camera / QR scanner stack --------------------------------------------
+# Webcam preview + QR/barcode decoding (system786 QR Kod Oxuyucu), GStreamer
+# V4L2 capture plugins, zbar, guvcview and qrencode.
+if [ ! -f "$TARGET/etc/system786-camera-stack" ]; then
+  cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
+  unshare -Ur chroot "$TARGET" /bin/bash -c '
+    set -e
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -o APT::Sandbox::User=root update
+    apt-get -o APT::Sandbox::User=root -y --no-install-recommends install \
+      zbar-tools guvcview v4l-utils qrencode \
+      python3-gi python3-gi-cairo python3-pil \
+      gir1.2-gtk-4.0 gir1.2-gdkpixbuf-2.0 \
+      gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 \
+      gstreamer1.0-tools gstreamer1.0-plugins-base \
+      gstreamer1.0-plugins-base-apps gstreamer1.0-plugins-good \
+      gstreamer1.0-libav
+    apt-get -o APT::Sandbox::User=root clean
+  '
+  touch "$TARGET/etc/system786-camera-stack"
+fi
+
+# --- disk installer stack (format SSD/HDD, install system786, GRUB) --------
+if [ ! -f "$TARGET/etc/system786-installer-stack" ]; then
+  cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
+  unshare -Ur chroot "$TARGET" /bin/bash -c '
+    set -e
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -o APT::Sandbox::User=root update
+    apt-get -o APT::Sandbox::User=root -y --no-install-recommends install \
+      initramfs-tools busybox-initramfs \
+      grub-common grub2-common grub-pc-bin grub-efi-amd64-bin \
+      gdisk parted dosfstools rsync efibootmgr squashfs-tools
+    apt-get -o APT::Sandbox::User=root clean
+  '
+  touch "$TARGET/etc/system786-installer-stack"
+fi
+
+# --- GPU / WiFi firmware (AMD, NVIDIA, Intel, Realtek, MediaTek, ...) -------
+# Current builds already ship the Pop!_OS linux-firmware tree; install any
+# missing piece (e.g. Nouveau's legacy firmware, WiFi regulatory.db) for
+# existing rootfs trees.
+missing_fw=()
+[ -d "$TARGET/lib/firmware/amdgpu" ] || missing_fw+=(linux-firmware)
+[ -d "$TARGET/lib/firmware/nouveau" ] || missing_fw+=(nouveau-firmware)
+[ -f "$TARGET/lib/firmware/regulatory.db" ] || missing_fw+=(wireless-regdb)
+if [ ${#missing_fw[@]} -gt 0 ]; then
+  cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
+  unshare -Ur chroot "$TARGET" /bin/bash -c "
+    set -e
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -o APT::Sandbox::User=root update
+    apt-get -o APT::Sandbox::User=root -y --no-install-recommends install ${missing_fw[*]}
+  "
 fi
 
 # --- WGPU: force GL backend (Mesa llvmpipe Vulkan lacks shaderFloat16) ------
@@ -129,20 +230,27 @@ cat > "$TARGET/etc/hosts" <<'EOF'
 ::1 localhost ip6-localhost ip6-loopback
 EOF
 
-# --- networking (QEMU user-mode NAT: DHCP + DNS 10.0.2.3) -------------------
-mkdir -p "$TARGET/etc/systemd/network"
-cat > "$TARGET/etc/systemd/network/20-wired.network" <<'EOF'
-[Match]
-Name=en*
-
-[Network]
-DHCP=yes
+# --- networking: NetworkManager (Ethernet + WiFi) + systemd-resolved --------
+# DHCP and DNS come from the active network (QEMU user-mode NAT or a real
+# router); WiFi credentials are configured in COSMIC Settings / nmcli.
+rm -f "$TARGET/etc/systemd/network/20-wired.network"
+rm -f "$TARGET/etc/systemd/system/multi-user.target.wants/systemd-networkd.service"
+rm -f "$TARGET/etc/systemd/system/multi-user.target.wants/networkd-dispatcher.service"
+mkdir -p "$TARGET/etc/systemd/system/multi-user.target.wants"
+ln -sf /usr/lib/systemd/system/NetworkManager.service \
+      "$TARGET/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
+ln -sf /usr/lib/systemd/system/wpa_supplicant.service \
+      "$TARGET/etc/systemd/system/multi-user.target.wants/wpa_supplicant.service"
+mkdir -p "$TARGET/etc/systemd/system/sysinit.target.wants"
+ln -sf /usr/lib/systemd/system/systemd-resolved.service \
+      "$TARGET/etc/systemd/system/sysinit.target.wants/systemd-resolved.service"
+mkdir -p "$TARGET/etc/NetworkManager/conf.d"
+cat > "$TARGET/etc/NetworkManager/conf.d/10-system786-dns.conf" <<'EOF'
+[main]
+dns=systemd-resolved
 EOF
 rm -f "$TARGET/etc/resolv.conf"
-echo "nameserver 10.0.2.3" > "$TARGET/etc/resolv.conf"
-mkdir -p "$TARGET/etc/systemd/system/multi-user.target.wants"
-ln -sf /usr/lib/systemd/system/systemd-networkd.service \
-      "$TARGET/etc/systemd/system/multi-user.target.wants/systemd-networkd.service"
+ln -s ../run/systemd/resolve/stub-resolv.conf "$TARGET/etc/resolv.conf"
 
 # --- serial console getty (debug shell) ------------------------------------
 mkdir -p "$TARGET/etc/systemd/system/getty.target.wants"
@@ -239,5 +347,99 @@ Icon=firefox
 Terminal=false
 Categories=Network;WebBrowser;
 EOF
+
+# The chown shim and policy-rc.d only guard the chroot apt/dpkg runs above.
+rm -f "$TARGET/etc/ld.so.preload" "$TARGET/usr/lib/chown-shim.so" \
+      "$TARGET/usr/sbin/policy-rc.d"
+
+# --- Firefox autostart / desktop tweaks ------------------------------------
+# Custom desktop launchers for the preinstalled games (Steam/Lutris/Wine ship
+# their own .desktop entries and icons).
+mkdir -p "$TARGET/usr/share/applications"
+
+# system786 QR code reader (webcam preview + zbar decoding, GTK4/GStreamer).
+install -m 0755 "$S360/scripts/system786-qr-scanner.py" \
+  "$TARGET/usr/local/bin/system786-qr-scanner"
+cat > "$TARGET/usr/share/applications/system786-qr-scanner.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=system786 QR Kod Oxuyucu
+Name[en]=system786 QR Code Scanner
+Comment=Read QR and barcodes with a webcam or image file
+Exec=/usr/local/bin/system786-qr-scanner
+Icon=camera-web
+Terminal=false
+Categories=Graphics;Utility;Photography;
+Keywords=qr;barcode;kamera;camera;scanner;zbar;
+EOF
+
+# system786 disk installer: formats an SSD/HDD, installs system786 and GRUB so
+# the machine boots from the internal disk without the live USB/ISO.
+install -m 0755 "$S360/scripts/system786-install.sh" \
+  "$TARGET/usr/local/bin/system786-install"
+install -m 0755 "$S360/scripts/system786-installer.py" \
+  "$TARGET/usr/local/bin/system786-installer-gui"
+cat > "$TARGET/usr/local/bin/system786-installer-autostart" <<'EOF'
+#!/bin/sh
+# Only auto-open on the live ISO (not on an installed SSD system).
+[ -f /opt/system786-live/cdrom/system786/rootfs.squashfs ] || exit 0
+sleep 3
+exec /usr/local/bin/system786-installer-gui
+EOF
+chmod 0755 "$TARGET/usr/local/bin/system786-installer-autostart"
+cat > "$TARGET/usr/share/applications/system786-installer.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=system786 Quraşdırıcı
+Name[en]=Install system786
+Comment=Format an SSD/HDD and install system786 onto it
+Exec=/usr/local/bin/system786-installer-gui
+Icon=drive-harddisk
+Terminal=false
+Categories=System;Settings;
+Keywords=install;quraşdır;ssd;disk;format;system786;
+EOF
+mkdir -p "$TARGET/etc/xdg/autostart"
+cat > "$TARGET/etc/xdg/autostart/system786-installer-live.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=system786 Installer
+Exec=/usr/local/bin/system786-installer-autostart
+Terminal=false
+NoDisplay=true
+EOF
+# Allow the live user to start the installer (and its reboot helper) without
+# a password prompt; only this fixed helper is allowed.
+mkdir -p "$TARGET/etc/sudoers.d"
+rm -f "$TARGET/etc/sudoers.d/system786-installer"
+cat > "$TARGET/etc/sudoers.d/system786-installer" <<'EOF'
+live ALL=(root) NOPASSWD: /usr/local/bin/system786-install
+EOF
+chmod 0440 "$TARGET/etc/sudoers.d/system786-installer"
+
+# Drop temporary build/runtime leftovers before the image is squashed.
+find "$TARGET/tmp" "$TARGET/var/tmp" -mindepth 1 -maxdepth 1 \
+  -exec rm -rf {} + 2>/dev/null || true
+chmod 1777 "$TARGET/tmp" "$TARGET/var/tmp"
+
+# --- kernel modules: GPU (amdgpu/radeon/nouveau/i915/xe), audio, WiFi, BT ---
+if [ -d "$S360/build/kernel-modules/lib/modules" ]; then
+  rm -rf "$TARGET/lib/modules"
+  mkdir -p "$TARGET/lib/modules"
+  cp -a "$S360/build/kernel-modules/lib/modules/." "$TARGET/lib/modules/"
+else
+  echo "XƏBƏRDARLIQ: build/kernel-modules yoxdur (əvvəlcə: make kernel)" >&2
+fi
+
+# Kernel config in /boot for initramfs-tools / module rebuilds.
+mkdir -p "$TARGET/boot"
+if [ -f "$S360/kernel/config-7.3.10-system786" ]; then
+  install -m 0644 "$S360/kernel/config-7.3.10-system786" \
+    "$TARGET/boot/config-7.3.10-system786"
+fi
+if [ -f "$S360/kernel/src/System.map" ]; then
+  install -m 0644 "$S360/kernel/src/System.map" \
+    "$TARGET/boot/System.map-7.3.10-system786"
+fi
 
 echo "rootfs hazırdır: $TARGET"

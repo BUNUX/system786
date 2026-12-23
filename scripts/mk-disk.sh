@@ -6,7 +6,7 @@ set -euo pipefail
 S360="$(cd "$(dirname "$0")/.." && pwd)"
 ROOTFS="$S360/rootfs/full"
 IMG="$S360/build/system786.img"
-SIZE="${SIZE:-6G}"
+SIZE="${SIZE:-20G}"
 
 [ -d "$ROOTFS/etc" ] || { echo "rootfs yoxdur: $ROOTFS (make rootfs)"; exit 1; }
 
@@ -16,7 +16,7 @@ SIZE="${SIZE:-6G}"
 
 rm -f "$IMG"
 truncate -s "$SIZE" "$IMG"
-unshare -Ur mke2fs -q -F -t ext4 -L system786 -d "$ROOTFS" "$IMG"
+unshare -Ur mke2fs -q -F -t ext4 -m 1 -L system786 -d "$ROOTFS" "$IMG"
 
 # The build namespace maps only one id, so mke2fs sees every file as root.
 # Give the live user's home back to uid/gid 1000 inside the image.
