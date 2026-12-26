@@ -4,7 +4,7 @@
 # then switch_root into the full system.
 #
 # Optional persistence: format a partition (on the same USB stick or another
-# disk) as ext4 with label system786-persist.  It is used as the overlay's
+# disk) as ext4 with label sys786-persist.  It is used as the overlay's
 # upper layer so installed games, Steam downloads and settings survive reboot.
 # Without it a RAM-backed tmpfs overlay is used (changes are lost on reboot).
 
@@ -75,11 +75,27 @@ fi
 
 PERSISTENT=0
 PERSIST_DEV=""
+PERSIST_LABEL="sys786-persist"
+# Allow `system786_persist=MYLABEL` on the kernel command line.
+if [ -r /proc/cmdline ]; then
+    IFS= read -r cmdline < /proc/cmdline || true
+    set -f
+    for arg in $cmdline; do
+        case "$arg" in
+            system786_persist=*) PERSIST_LABEL="${arg#system786_persist=}" ;;
+        esac
+    done
+    set +f
+fi
 if command -v findfs >/dev/null 2>&1; then
-    PERSIST_DEV="$(findfs LABEL=system786-persist 2>/dev/null || true)"
+    PERSIST_DEV="$(findfs "LABEL=$PERSIST_LABEL" 2>/dev/null || true)"
 fi
 if [ -n "$PERSIST_DEV" ] && [ -b "$PERSIST_DEV" ]; then
+    # Use the persistent partition as the writable overlay layer.  The
+    # workdir must be clean after an unclean shutdown, otherwise overlayfs
+    # refuses to mount; upper (user changes) is preserved.
     if mount -t ext4 -o rw,noatime "$PERSIST_DEV" /persist; then
+        rm -rf /persist/work
         mkdir -p /persist/upper /persist/work
         if mount -t overlay -o lowerdir=/lower,upperdir=/persist/upper,workdir=/persist/work overlay /newroot; then
             PERSISTENT=1
@@ -94,7 +110,7 @@ if [ -n "$PERSIST_DEV" ] && [ -b "$PERSIST_DEV" ]; then
 fi
 
 if [ "$PERSISTENT" -ne 1 ]; then
-    mount -t tmpfs -o size=3G tmpfs /overlay || rescue "tmpfs mount edilə bilmədi"
+    mount -t tmpfs -o size=50%,mode=0755 tmpfs /overlay || rescue "tmpfs mount edilə bilmədi"
     mkdir -p /overlay/upper /overlay/work
     if ! mount -t overlay -o lowerdir=/lower,upperdir=/overlay/upper,workdir=/overlay/work overlay /newroot; then
         rescue "overlay mount edilə bilmədi"

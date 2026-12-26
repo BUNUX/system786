@@ -1,0 +1,44 @@
+From: system786 <https://github.com/BUNUX/system786>
+Subject: [PATCH] ALSA: hda/ca0132: make alternate firmware optional and silent
+
+ctefx-desktop.bin and ctefx-r3di.bin are optional alternate firmware
+images that are not shipped by linux-firmware.  The driver already falls
+back to ctefx.bin, but declaring the alternates with MODULE_FIRMWARE()
+makes initramfs-tools emit "Possible missing firmware" warnings on every
+kernel update/install.  Keep only the required default image in the
+module metadata and request the alternates with firmware_request_nowarn()
+so systems lacking them stay quiet.
+
+--- a/sound/hda/codecs/ca0132.c
++++ b/sound/hda/codecs/ca0132.c
+@@ -77,9 +77,7 @@
+ #define R3DI_EFX_FILE  "ctefx-r3di.bin"
+ 
+ #ifdef CONFIG_SND_HDA_CODEC_CA0132_DSP
+ MODULE_FIRMWARE(EFX_FILE);
+-MODULE_FIRMWARE(DESKTOP_EFX_FILE);
+-MODULE_FIRMWARE(R3DI_EFX_FILE);
+ #endif
+ 
+ static const char *const dirstr[2] = { "Playback", "Capture" };
+@@ -8949,16 +8947,16 @@
+ 	switch (ca0132_quirk(spec)) {
+ 	case QUIRK_SBZ:
+ 	case QUIRK_R3D:
+ 	case QUIRK_AE5:
+-		if (request_firmware(&fw_entry, DESKTOP_EFX_FILE,
+-					codec->card->dev) != 0)
++		if (firmware_request_nowarn(&fw_entry, DESKTOP_EFX_FILE,
++					    codec->card->dev) != 0)
+ 			codec_dbg(codec, "Desktop firmware not found.");
+ 		else
+ 			codec_dbg(codec, "Desktop firmware selected.");
+ 		break;
+ 	case QUIRK_R3DI:
+-		if (request_firmware(&fw_entry, R3DI_EFX_FILE,
+-					codec->card->dev) != 0)
++		if (firmware_request_nowarn(&fw_entry, R3DI_EFX_FILE,
++					    codec->card->dev) != 0)
+ 			codec_dbg(codec, "Recon3Di alt firmware not detected.");
+ 		else
+ 			codec_dbg(codec, "Recon3Di firmware selected.");

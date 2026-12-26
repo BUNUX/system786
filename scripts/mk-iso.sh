@@ -14,14 +14,21 @@ ISO="$BUILD/system786.iso"
 ISOLINUX="$S360/toolchain/root/usr/lib/ISOLINUX"
 
 [ -f "$KERNEL" ] || { echo "kernel yoxdur (make kernel)"; exit 1; }
-[ -d "$S360/rootfs/full/etc" ] || { echo "rootfs yoxdur (make rootfs)"; exit 1; }
+if [ ! -d "$S360/rootfs/full/etc" ] && [ ! -f "$SQUASH" ]; then
+  echo "rootfs yoxdur (make rootfs)" >&2; exit 1
+fi
 
 # 1. squashfs rootfs (kernel has zlib squashfs support)
 # Build inside a user namespace so files are recorded as uid/gid 0 (root).
-# Rebuild whenever the rootfs is newer than the existing image.
-if [ ! -f "$SQUASH" ] || [ -n "$(find "$S360/rootfs/full" -newer "$SQUASH" -print -quit 2>/dev/null)" ]; then
-  rm -f "$SQUASH"
-  unshare -Ur mksquashfs "$S360/rootfs/full" "$SQUASH" -comp gzip -noappend -processors "$(nproc)"
+# Rebuild whenever the rootfs is newer than the existing image.  If the
+# rootfs tree was already removed after squashing, reuse build/rootfs.squashfs.
+if [ -d "$S360/rootfs/full/etc" ]; then
+  if [ ! -f "$SQUASH" ] || [ -n "$(find "$S360/rootfs/full" -newer "$SQUASH" -print -quit 2>/dev/null)" ]; then
+    rm -f "$SQUASH"
+    unshare -Ur mksquashfs "$S360/rootfs/full" "$SQUASH" -comp gzip -noappend -processors "$(nproc)"
+  fi
+elif [ -f "$SQUASH" ]; then
+  echo "mövcud squashfs istifadə olunur: $SQUASH"
 fi
 
 # 2. live initramfs (busybox + init)
@@ -29,12 +36,12 @@ LIVE="$BUILD/live-initramfs"
 rm -rf "$LIVE"
 mkdir -p "$LIVE"/{bin,dev,proc,sys,tmp,etc}
 cp /usr/bin/busybox "$LIVE/bin/busybox"
-chmod +x "$LIVE/bin/busybox"
-for app in sh mount umount mkdir sleep switch_root echo cat ls losetup setsid chown touch findfs df; do
+chmod 0755 "$LIVE/bin/busybox"
+for app in sh mount umount mkdir sleep switch_root echo cat ls losetup setsid chown touch findfs rm mknod df head; do
   ln -sf /bin/busybox "$LIVE/bin/$app"
 done
 cp "$S360/src/init/live-init.sh" "$LIVE/init"
-chmod +x "$LIVE/init"
+chmod 0755 "$LIVE/init"
 (cd "$LIVE" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -9 > "$INITRD")
 
 # 3. ISO tree
@@ -42,7 +49,7 @@ rm -rf "$TREE"
 mkdir -p "$TREE"/{boot,isolinux,system786}
 cp "$KERNEL" "$TREE/boot/vmlinuz"
 cp "$INITRD" "$TREE/boot/initrd.img"
-cp "$SQUASH" "$TREE/system786/rootfs.squashfs"
+ln "$SQUASH" "$TREE/system786/rootfs.squashfs"
 cp "$ISOLINUX/isolinux.bin" "$TREE/isolinux/"
 cp "$S360/toolchain/root/usr/lib/syslinux/modules/bios/ldlinux.c32" "$TREE/isolinux/" 2>/dev/null || \
   cp "$S360/toolchain/root/usr/lib/ISOLINUX/ldlinux.c32" "$TREE/isolinux/" 2>/dev/null || true

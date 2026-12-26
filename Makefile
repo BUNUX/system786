@@ -9,23 +9,36 @@ BUILD := $(S360)/build
 KSRC  := $(S360)/kernel/src
 KOUT  := $(KSRC)/arch/x86/boot/bzImage
 
-.PHONY: all kernel initramfs appimage rootfs iso iso-split iso-join disk run run-min clean distclean
+.PHONY: all check-scripts kernel initramfs appimage rootfs iso iso-split iso-join disk run run-min clean distclean
 
-all: kernel initramfs appimage
+all: check-scripts kernel initramfs appimage
+
+## Repository guard: no .sh file may contain `chmod +x` / `chmod -x` -------
+check-scripts:
+	@mapfile -t files < <(find "$(S360)" -type f -name '*.sh' \
+		-not -path '*/kernel/src/*' -not -path '*/rootfs/full/*' \
+		-not -path '*/build/*' -not -path '*/toolchain/*' \
+		-not -path '*/appimage/*' -not -path '*/microbe_evo/*' \
+		-not -path '*/.git/*'); \
+	if [ "$${#files[@]}" -gt 0 ] && grep -nHE '^[[:space:]]*[^#]*chmod[[:space:]]+[^#]*([+-][ugoa]*[rwxXst]*[xX]|[=][ugoa]*[rwxXst]*[xX]|,[ugoa]*[rwxXst]*[xX])' "$${files[@]}"; then \
+		echo "XƏTA: .sh fayllarında 'chmod +x' / 'chmod -x' qadağandır — 'install -m 0755' və ya 'chmod 0755' istifadə edin." >&2; \
+		exit 1; \
+	fi
 
 ## Kernel ---------------------------------------------------------------
 # Kernel image + loadable modules (real-hardware drivers need to load after
 # switch_root so they can read /lib/firmware from the rootfs).
 KERNEL_MODULES := $(BUILD)/kernel-modules
 
-kernel:
+kernel: check-scripts
+	bash $(S360)/scripts/kernel-patch.sh
 	cd $(KSRC) && source $(S360)/scripts/kernel-env.sh && make -j$$(nproc) bzImage modules
 	rm -rf $(KERNEL_MODULES)
 	cd $(KSRC) && source $(S360)/scripts/kernel-env.sh && make INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH=$(KERNEL_MODULES) modules_install
 	rm -f $(KERNEL_MODULES)/lib/modules/*/build $(KERNEL_MODULES)/lib/modules/*/source
 
 ## Minimal initramfs ----------------------------------------------------
-initramfs:
+initramfs: check-scripts
 	$(S360)/scripts/mk-initramfs.sh
 
 ## Firefox AppImage -----------------------------------------------------
@@ -33,15 +46,15 @@ appimage:
 	cd $(S360)/appimage && ARCH=x86_64 ./squashfs-root/AppRun --no-appstream Firefox.AppDir Firefox.AppImage
 
 ## Ubuntu noble userland (unshare, sudo-suz) ----------------------------
-rootfs:
+rootfs: check-scripts
 	$(S360)/scripts/mk-rootfs.sh
 
 ## Bootable ISO ----------------------------------------------------------
-iso:
+iso: check-scripts
 	$(S360)/scripts/mk-iso.sh
 
 ## Split the ISO for GitHub releases (2 GB per-file limit) ---------------
-ISO_BASE ?= system786-v0.30.0
+ISO_BASE ?= system786-v0.40.0
 iso-split:
 	cd $(BUILD) && rm -f $(ISO_BASE).z* $(ISO_BASE).zip $(ISO_BASE)-full.zip && \
 	zip -s 1900m $(ISO_BASE).zip system786.iso && \

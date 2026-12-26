@@ -6,6 +6,9 @@
 #   1: 1 MiB BIOS boot (bios_grub)   - GRUB core for legacy BIOS
 #   2: 512 MiB EFI System (FAT32)    - GRUB x86_64-efi + fallback BOOTX64.EFI
 #   3: rest ext4 (label system786)   - the installed OS
+# With --encrypt (LUKS2) partition 3 is a 1 GiB unencrypted /boot and
+# partition 4 is the LUKS container holding the ext4 root filesystem.
+# A swapfile is created inside the root filesystem (also encrypted with LUKS).
 #
 # Source: when booted from the live ISO, /opt/system786-live/cdrom contains the
 # ISO tree (moved there by live-init) and rootfs.squashfs is extracted directly
@@ -16,7 +19,7 @@ set -euo pipefail
 # (GUI autostart may only have /usr/bin:/bin in PATH).
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-KERNEL_VERSION="7.3.10-system786"
+KERNEL_VERSION="7.4.0-system786"
 LIVE_CD="/opt/system786-live/cdrom"
 MOUNT_BASE="/run/system786-install"
 TARGET="$MOUNT_BASE/target"
@@ -26,7 +29,15 @@ LOG_DIR="/tmp"
 ASSUME_YES=0
 LIST_ONLY=0
 REBOOT_ONLY=0
+ENCRYPT=0
 DISK=""
+PASSWORD=""
+PASSWORD_STDIN=0
+LUKS_PASSWORD=""
+LUKS_PASSWORD_STDIN=0
+GENERATED_PASSWORD=0
+GENERATED_LUKS_PASSWORD=0
+LUKS_OPENED=0
 SOURCE_SQ=""
 SOURCE_CD=""
 SOURCE_KERNEL=""
@@ -39,12 +50,22 @@ die()  { printf '\033[1;31mXƏTA:\033[0m %s\n' "$*" >&2; exit 1; }
 usage() {
   cat <<'EOF'
 İstifadə: system786-install [--disk /dev/sdX] [--yes] [--list] [--reboot]
+                           [--encrypt] [--password PAROL | --password-stdin]
+                           [--luks-password PAROL | --luks-password-stdin]
 
   --disk DEV   Hədəf disk (məs. /dev/nvme0n1, /dev/sda). Göstərilməzsə
                interaktiv siyahıdan seçmək olar.
   --yes        Təsdiq soruşmadan formatla (GUI bunu istifadə edir).
   --list       Yalnız uyğun hədəf diskləri göstər.
   --reboot     Sistemi yenidən başlat (quraşdırma bitdikdən sonra GUI üçün).
+  --encrypt    Kök fayl sistemini LUKS2 ilə şifrələ (ayrıca /boot bölməsi).
+  --password   Quraşdırılmış sistemdə live istifadəçisinin parolu.
+  --password-stdin   Parolu stdin-in ilk sətrindən oxu.
+  --luks-password    LUKS parolu (--encrypt ilə).
+  --luks-password-stdin  LUKS parolunu stdin-dən oxu.
+
+Parol verilməzsə, --yes rejimində təhlükəsiz təsadüfi parol yaradılıb
+quraşdırma sonunda göstərilir. root hesabı kilidlənir (sudo istifadə edin).
 
 DİQQƏT: hədəf diskdəki bütün bölmələr və məlumatlar SİLİNİR!
 EOF
@@ -54,6 +75,13 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --disk) [ $# -ge 2 ] || die "--disk dəyəri tələb olunur"; DISK="$2"; shift 2 ;;
     --disk=*) DISK="${1#--disk=}"; shift ;;
+    --encrypt) ENCRYPT=1; shift ;;
+    --password) [ $# -ge 2 ] || die "--password dəyəri tələb olunur"; PASSWORD="$2"; shift 2 ;;
+    --password=*) PASSWORD="${1#--password=}"; shift ;;
+    --password-stdin) PASSWORD_STDIN=1; shift ;;
+    --luks-password) [ $# -ge 2 ] || die "--luks-password dəyəri tələb olunur"; LUKS_PASSWORD="$2"; shift 2 ;;
+    --luks-password=*) LUKS_PASSWORD="${1#--luks-password=}"; shift ;;
+    --luks-password-stdin) LUKS_PASSWORD_STDIN=1; shift ;;
     --yes|-y) ASSUME_YES=1; shift ;;
     --list) LIST_ONLY=1; shift ;;
     --reboot) REBOOT_ONLY=1; shift ;;
@@ -71,9 +99,14 @@ if [ "$REBOOT_ONLY" -eq 1 ]; then
   exec systemctl reboot
 fi
 
-# Resolve a partition/device to its parent whole disk.
+# Resolve a partition/device to its parent whole disk (also through LUKS/LVM).
 resolve_disk() {
-  local dev="$1" pk
+  local dev="$1" disk pk
+  disk="$(lsblk -srpno NAME,TYPE "$dev" 2>/dev/null | awk '$2 == "disk" { print $1; exit }')"
+  if [ -n "$disk" ]; then
+    printf '%s\n' "$disk"
+    return 0
+  fi
   while [ -n "$dev" ] && [ -b "$dev" ]; do
     pk="$(lsblk -no PKNAME "$dev" 2>/dev/null | head -n1 | tr -d '[:space:]')"
     [ -n "$pk" ] || break
@@ -154,6 +187,49 @@ if [ "$ASSUME_YES" -ne 1 ]; then
   fi
 fi
 
+# Read passwords from stdin if requested (order: live password, LUKS password).
+if [ "$PASSWORD_STDIN" -eq 1 ] && [ -z "$PASSWORD" ]; then
+  IFS= read -r PASSWORD || true
+fi
+if [ "$LUKS_PASSWORD_STDIN" -eq 1 ] && [ -z "$LUKS_PASSWORD" ]; then
+  IFS= read -r LUKS_PASSWORD || true
+fi
+[ "$PASSWORD_STDIN" -eq 1 ] && [ -z "$PASSWORD" ] && die "stdin-dən parol oxunmadı"
+
+ask_secret() {
+  local prompt="$1" first second
+  while :; do
+    IFS= read -r -s -p "$prompt: " first || die "Parol oxunmadı"
+    echo >&2
+    IFS= read -r -s -p "Təkrar: " second || die "Parol oxunmadı"
+    echo >&2
+    if [ -n "$first" ] && [ "$first" = "$second" ]; then
+      printf '%s' "$first"
+      return 0
+    fi
+    echo "Parollar uyğun deyil və ya boşdur; yenidən cəhd edin." >&2
+  done
+}
+
+if [ -z "$PASSWORD" ]; then
+  if [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ]; then
+    PASSWORD="$(ask_secret "live istifadəçisi üçün yeni parol")"
+  else
+    PASSWORD="$(tr -dc 'A-Za-z0-9!@%_-' </dev/urandom | head -c 18 || true)"
+    [ -n "$PASSWORD" ] || die "Təsadüfi parol yaradılmadı"
+    GENERATED_PASSWORD=1
+  fi
+fi
+if [ "$ENCRYPT" -eq 1 ] && [ -z "$LUKS_PASSWORD" ]; then
+  if [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ]; then
+    LUKS_PASSWORD="$(ask_secret "LUKS disk şifrələmə parolu")"
+  else
+    LUKS_PASSWORD="$(tr -dc 'A-Za-z0-9!@%_-' </dev/urandom | head -c 24 || true)"
+    [ -n "$LUKS_PASSWORD" ] || die "LUKS parolu yaradılmadı"
+    GENERATED_LUKS_PASSWORD=1
+  fi
+fi
+
 # Locate installation source.  Live ISO boot exposes the ISO under
 # /opt/system786-live/cdrom; older/other environments may need a mount.
 if [ -f "$LIVE_CD/system786/rootfs.squashfs" ]; then
@@ -176,9 +252,14 @@ else
 fi
 
 if [ -n "$SOURCE_SQ" ]; then
-  for cmd in unsquashfs mkfs.fat mkfs.ext4 sgdisk partprobe mount umount chroot grub-install blkid wipefs; do
+  for cmd in unsquashfs mkfs.fat mkfs.ext4 mkswap sgdisk partprobe mount umount chroot grub-install blkid wipefs; do
     command -v "$cmd" >/dev/null 2>&1 || die "Lazımi alət tapılmadı: $cmd (rootfs-i yeniləyin)"
   done
+  if [ "$ENCRYPT" -eq 1 ]; then
+    for cmd in cryptsetup; do
+      command -v "$cmd" >/dev/null 2>&1 || die "LUKS üçün alət tapılmadı: $cmd (cryptsetup)"
+    done
+  fi
   if [ -f "$SOURCE_CD/boot/vmlinuz" ]; then
     SOURCE_KERNEL="$SOURCE_CD/boot/vmlinuz"
   else
@@ -186,9 +267,14 @@ if [ -n "$SOURCE_SQ" ]; then
   fi
 else
   # Running from an already installed system: clone the running root.
-  for cmd in rsync mkfs.fat mkfs.ext4 sgdisk partprobe mount umount chroot grub-install blkid wipefs; do
+  for cmd in rsync mkfs.fat mkfs.ext4 mkswap sgdisk partprobe mount umount chroot grub-install blkid wipefs; do
     command -v "$cmd" >/dev/null 2>&1 || die "Lazımi alət tapılmadı: $cmd (rootfs-i yeniləyin)"
   done
+  if [ "$ENCRYPT" -eq 1 ]; then
+    for cmd in cryptsetup; do
+      command -v "$cmd" >/dev/null 2>&1 || die "LUKS üçün alət tapılmadı: $cmd (cryptsetup)"
+    done
+  fi
   if [ -f "/boot/vmlinuz-$KERNEL_VERSION" ]; then
     SOURCE_KERNEL="/boot/vmlinuz-$KERNEL_VERSION"
   else
@@ -203,11 +289,16 @@ cleanup() {
   set +e
   sync
   umount "$TARGET/boot/efi" 2>/dev/null
+  umount "$TARGET/boot" 2>/dev/null
   umount "$TARGET/dev/pts" 2>/dev/null
   umount -R "$TARGET/dev" 2>/dev/null
   umount -R "$TARGET/sys" 2>/dev/null
   umount -R "$TARGET/proc" 2>/dev/null
   umount "$TARGET" 2>/dev/null || umount -R "$TARGET" 2>/dev/null
+  if [ "${LUKS_OPENED:-0}" -eq 1 ]; then
+    cryptsetup close system786-root 2>/dev/null
+    LUKS_OPENED=0
+  fi
   [ -n "$SOURCE_MNT" ] && umount "$SOURCE_MNT" 2>/dev/null
   rmdir "$MOUNT_BASE/source" 2>/dev/null
   rmdir "$MOUNT_BASE" 2>/dev/null
@@ -240,11 +331,20 @@ done < <(lsblk -nrpo NAME "$DISK" | sed '1d')
 wipefs -a "$DISK" >/dev/null 2>&1 || true
 sgdisk --zap-all "$DISK" >/dev/null 2>&1 || true
 sgdisk -o "$DISK" >/dev/null
-sgdisk \
-  -n 1:2048:+1M  -t 1:ef02 -c 1:"system786 BIOS boot" \
-  -n 2:0:+512M   -t 2:ef00 -c 2:"system786 EFI System" \
-  -n 3:0:0       -t 3:8300 -c 3:"system786 root" \
-  "$DISK" >/dev/null
+if [ "$ENCRYPT" -eq 1 ]; then
+  sgdisk \
+    -n 1:2048:+1M  -t 1:ef02 -c 1:"system786 BIOS boot" \
+    -n 2:0:+512M   -t 2:ef00 -c 2:"system786 EFI System" \
+    -n 3:0:+1G     -t 3:8300 -c 3:"system786 boot" \
+    -n 4:0:0       -t 4:8309 -c 4:"system786 LUKS root" \
+    "$DISK" >/dev/null
+else
+  sgdisk \
+    -n 1:2048:+1M  -t 1:ef02 -c 1:"system786 BIOS boot" \
+    -n 2:0:+512M   -t 2:ef00 -c 2:"system786 EFI System" \
+    -n 3:0:0       -t 3:8300 -c 3:"system786 root" \
+    "$DISK" >/dev/null
+fi
 partprobe "$DISK" >/dev/null 2>&1 || true
 udevadm settle --timeout=30 >/dev/null 2>&1 || true
 
@@ -254,7 +354,13 @@ case "$DISK" in
 esac
 BOOT_PART="${DISK}${PART_PREFIX}1"
 ESP_PART="${DISK}${PART_PREFIX}2"
-ROOT_PART="${DISK}${PART_PREFIX}3"
+if [ "$ENCRYPT" -eq 1 ]; then
+  SYSBOOT_PART="${DISK}${PART_PREFIX}3"
+  ROOT_PART="${DISK}${PART_PREFIX}4"
+else
+  SYSBOOT_PART=""
+  ROOT_PART="${DISK}${PART_PREFIX}3"
+fi
 
 wait_part() {
   local dev="$1" i=0
@@ -272,13 +378,33 @@ wait_part() {
 wait_part "$BOOT_PART"
 wait_part "$ESP_PART"
 wait_part "$ROOT_PART"
+[ -n "$SYSBOOT_PART" ] && wait_part "$SYSBOOT_PART"
 
-say "Bölmələr formatlanır: EFI (FAT32) = $ESP_PART, root (ext4) = $ROOT_PART"
+say "Bölmələr formatlanır: EFI (FAT32) = $ESP_PART, root = $ROOT_PART"
 mkfs.fat -F 32 -n SYS786EFI "$ESP_PART" >/dev/null
-mkfs.ext4 -F -L system786 -m 1 "$ROOT_PART" >/dev/null
-
-mkdir -p "$TARGET"
-mount -t ext4 -o noatime "$ROOT_PART" "$TARGET"
+if [ "$ENCRYPT" -eq 1 ]; then
+  mkfs.ext4 -F -L system786-boot -m 1 "$SYSBOOT_PART" >/dev/null
+  say "LUKS2 konteyneri yaradılır ($ROOT_PART)..."
+  printf '%s' "$LUKS_PASSWORD" | \
+    cryptsetup luksFormat --batch-mode --type luks2 --pbkdf argon2id \
+      --force-password "$ROOT_PART" - || die "LUKS formatlanmadı"
+  printf '%s' "$LUKS_PASSWORD" | \
+    cryptsetup open --type luks "$ROOT_PART" system786-root --key-file - || \
+    die "LUKS konteyneri açılmadı"
+  LUKS_OPENED=1
+  LUKS_DEV="/dev/mapper/system786-root"
+  ROOT_FS_DEV="$LUKS_DEV"
+  mkfs.ext4 -F -L system786 -m 1 "$ROOT_FS_DEV" >/dev/null
+  mkdir -p "$TARGET"
+  mount -t ext4 -o noatime "$ROOT_FS_DEV" "$TARGET"
+  mkdir -p "$TARGET/boot"
+  mount -t ext4 -o noatime "$SYSBOOT_PART" "$TARGET/boot"
+else
+  mkfs.ext4 -F -L system786 -m 1 "$ROOT_PART" >/dev/null
+  ROOT_FS_DEV="$ROOT_PART"
+  mkdir -p "$TARGET"
+  mount -t ext4 -o noatime "$ROOT_FS_DEV" "$TARGET"
+fi
 
 if [ -n "$SOURCE_SQ" ]; then
   say "system786 rootfs köçürülür (rootfs.squashfs → $ROOT_PART)..."
@@ -300,24 +426,62 @@ chmod 1777 "$TARGET/tmp" "$TARGET/var/tmp" 2>/dev/null || true
 if [ -d "$TARGET/home/live" ]; then
   chown -R 1000:1000 "$TARGET/home/live"
 fi
+if [ "$ENCRYPT" -eq 0 ]; then
+  mkdir -p "$TARGET/boot"
+fi
 mkdir -p "$ESP_MOUNT"
 mount -t vfat -o umask=0077 "$ESP_PART" "$ESP_MOUNT"
+
+# Set a real password for the installed live user; keep root locked.
+say "İnstall edilmiş sistem üçün hesab parolu təyin edilir..."
+printf 'live:%s\n' "$PASSWORD" | \
+  chroot "$TARGET" /usr/sbin/chpasswd -c SHA512 || die "live parolu təyin edilmədi"
+chroot "$TARGET" /usr/sbin/usermod -L root 2>/dev/null || true
+
+# Swapfile inside root (encrypted automatically with LUKS).
+SWAP_MIB=2048
+if [ -n "$disk_bytes" ] && [ "$disk_bytes" -ge $((24 * 1024 * 1024 * 1024)) ]; then
+  SWAP_MIB=4096
+fi
+say "Swap faylı yaradılır (/swapfile, ${SWAP_MIB} MiB)..."
+rm -f "$TARGET/swapfile"
+dd if=/dev/zero of="$TARGET/swapfile" bs=1M count="$SWAP_MIB" status=none || \
+  die "swap faylı yaradılmadı"
+chmod 0600 "$TARGET/swapfile"
+mkswap "$TARGET/swapfile" >/dev/null || die "swap faylı formatlanmadı"
 
 # Kernel + fstab + GRUB defaults for the installed system.
 say "Kernel, fstab və GRUB konfiqurasiyası hazırlanır..."
 mkdir -p "$TARGET/boot/grub" "$TARGET/boot/efi"
 install -m 0644 "$SOURCE_KERNEL" "$TARGET/boot/vmlinuz-$KERNEL_VERSION"
 
-ROOT_UUID="$(blkid -s UUID -o value "$ROOT_PART" | head -n1)"
-ROOT_PARTUUID="$(blkid -s PARTUUID -o value "$ROOT_PART" | head -n1)"
-ESP_UUID="$(blkid -s UUID -o value "$ESP_PART" | head -n1)"
+ROOT_UUID="$(blkid -s UUID -o value "$ROOT_FS_DEV" 2>/dev/null | head -n1 || true)"
+ROOT_PARTUUID="$(blkid -s PARTUUID -o value "$ROOT_FS_DEV" 2>/dev/null | head -n1 || true)"
+ESP_UUID="$(blkid -s UUID -o value "$ESP_PART" 2>/dev/null | head -n1 || true)"
 [ -n "$ROOT_UUID" ] && [ -n "$ESP_UUID" ] || die "Bölmə UUID-ləri oxunmadı"
 
-cat > "$TARGET/etc/fstab" <<EOF
-# /etc/fstab: system786 installed system
-UUID=$ROOT_UUID  /           ext4  errors=remount-ro  0  1
-UUID=$ESP_UUID   /boot/efi   vfat  umask=0077         0  1
+{
+  echo "# /etc/fstab: system786 installed system"
+  echo "UUID=$ROOT_UUID  /           ext4  errors=remount-ro  0  1"
+  if [ "$ENCRYPT" -eq 1 ]; then
+    SYSBOOT_UUID="$(blkid -s UUID -o value "$SYSBOOT_PART" 2>/dev/null | head -n1 || true)"
+    [ -n "$SYSBOOT_UUID" ] || die "/boot UUID oxunmadı"
+    echo "UUID=$SYSBOOT_UUID  /boot      ext4  defaults           0  2"
+  fi
+  echo "UUID=$ESP_UUID   /boot/efi   vfat  umask=0077         0  1"
+  echo "/swapfile        none        swap  sw                 0  0"
+} > "$TARGET/etc/fstab"
+
+if [ "$ENCRYPT" -eq 1 ]; then
+  LUKS_UUID="$(blkid -s UUID -o value "$ROOT_PART" 2>/dev/null | head -n1 || true)"
+  [ -n "$LUKS_UUID" ] || die "LUKS UUID oxunmadı"
+  cat > "$TARGET/etc/crypttab" <<EOF
+# <target name> <source device> <key file> <options>
+system786-root UUID=$LUKS_UUID none luks,discard
 EOF
+else
+  rm -f "$TARGET/etc/crypttab"
+fi
 
 cat > "$TARGET/etc/default/grub" <<'EOF'
 GRUB_DEFAULT=0
@@ -357,6 +521,10 @@ else
   warn "update-initramfs tapılmadı; kernel birbaşa root=PARTUUID ilə boot edəcək"
 fi
 
+if [ "$ENCRYPT" -eq 1 ] && [ "$INITRD_OK" -ne 1 ]; then
+  die "Şifrəli quraşdırma üçün initramfs vacibdir (cryptsetup-initramfs yoxlanılmalıdır)"
+fi
+
 say "GRUB konfiqurasiyası yaradılır (update-grub)..."
 if [ "$INITRD_OK" -ne 1 ] || \
    ! chroot "$TARGET" /usr/sbin/grub-mkconfig -o /boot/grub/grub.cfg \
@@ -365,17 +533,28 @@ if [ "$INITRD_OK" -ne 1 ] || \
     warn "grub-mkconfig uğursuz oldu, sadə grub.cfg yazılır:"
     tail -n 8 "/tmp/system786-install-grub.log" >&2 || true
   fi
+  if [ "$ENCRYPT" -eq 1 ]; then
+    GRUB_SEARCH_UUID="${SYSBOOT_UUID:-$ROOT_UUID}"
+    GRUB_ROOT_ARG="root=UUID=$ROOT_UUID"
+  else
+    GRUB_SEARCH_UUID="$ROOT_UUID"
+    if [ "$INITRD_OK" -eq 1 ]; then
+      GRUB_ROOT_ARG="root=UUID=$ROOT_UUID"
+    else
+      GRUB_ROOT_ARG="root=PARTUUID=$ROOT_PARTUUID"
+    fi
+  fi
   {
     echo 'set default=0'
     echo 'set timeout=3'
     echo
+    echo 'insmod part_gpt'
+    echo 'insmod ext2'
     echo 'menuentry "system786" {'
-    echo "  search --no-floppy --fs-uuid --set=root $ROOT_UUID"
+    echo "  search --no-floppy --fs-uuid --set=root $GRUB_SEARCH_UUID"
+    echo "  linux /boot/vmlinuz-$KERNEL_VERSION $GRUB_ROOT_ARG ro quiet console=tty0 console=ttyS0,115200n8"
     if [ "$INITRD_OK" -eq 1 ]; then
-      echo "  linux /boot/vmlinuz-$KERNEL_VERSION root=UUID=$ROOT_UUID ro quiet console=tty0 console=ttyS0,115200n8"
       echo "  initrd /boot/initrd.img-$KERNEL_VERSION"
-    else
-      echo "  linux /boot/vmlinuz-$KERNEL_VERSION root=PARTUUID=$ROOT_PARTUUID ro quiet console=tty0 console=ttyS0,115200n8"
     fi
     echo '}'
   } > "$TARGET/boot/grub/grub.cfg"
@@ -397,11 +576,17 @@ say "UEFI GRUB quraşdırılır (EFI System Partition)..."
 if [ -d /sys/firmware/efi ] && [ ! -d /sys/firmware/efi/efivars ]; then
   modprobe efivarfs 2>/dev/null || true
 fi
+if [ -d /sys/firmware/efi/efivars ] && ! mountpoint -q /sys/firmware/efi/efivars; then
+  mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
+fi
 if [ -d /sys/firmware/efi/efivars ]; then
   if chroot "$TARGET" /usr/sbin/grub-install --target=x86_64-efi \
        --efi-directory=/boot/efi --bootloader-id=system786 --recheck \
        >"/tmp/system786-install-efi.log" 2>&1; then
     uefi_ok=1
+  else
+    warn "UEFI NVRAM girişi yaradılmadı, --no-nvram ilə cəhd edilir:"
+    tail -n 8 "/tmp/system786-install-efi.log" >&2 || true
   fi
 fi
 if [ "$uefi_ok" -ne 1 ]; then
@@ -418,9 +603,10 @@ fi
 # an NVRAM entry (e.g. installed while booted in BIOS/CSM mode).
 if chroot "$TARGET" /usr/sbin/grub-install --target=x86_64-efi \
      --efi-directory=/boot/efi --recheck --removable \
-     >"/tmp/system786-install-efi-removable.log" 2>&1; then
+     >"/tmp/system786-install-efi-removable.log" 2>&1 && \
+   [ -f "$ESP_MOUNT/EFI/BOOT/BOOTX64.EFI" ]; then
   uefi_ok=1
-else
+elif [ "$uefi_ok" -ne 1 ]; then
   warn "Removable UEFI bootloader (EFI/BOOT/BOOTX64.EFI) yazılmadı:"
   tail -n 8 "/tmp/system786-install-efi-removable.log" >&2 || true
 fi
@@ -438,8 +624,21 @@ cat <<EOF
   EFI FAT32:   $ESP_PART   (UUID $ESP_UUID)
   Kernel:      /boot/vmlinuz-$KERNEL_VERSION
   Bootloader:  BIOS=$([ "$bios_ok" = 1 ] && echo "bəli" || echo "xeyr"), UEFI=$([ "$uefi_ok" = 1 ] && echo "bəli" || echo "xeyr")
-  default user: live / live   (admin, parol dəyişilə bilər)
-  root user:    root / root
+  fayl sistemi:  $([ "$ENCRYPT" -eq 1 ] && echo "LUKS2 (system786-root) + ext4" || echo "ext4")
+  swap:         /swapfile (${SWAP_MIB} MiB)
+  admin user:   live (sudo ilə admin; root kilidlidir)
+EOF
+if [ "$GENERATED_PASSWORD" -eq 1 ]; then
+  cat <<EOF
+  live parolu:  $PASSWORD   (təsadüfi yaradıldı — qeyd edin!)
+EOF
+fi
+if [ "$ENCRYPT" -eq 1 ] && [ "$GENERATED_LUKS_PASSWORD" -eq 1 ]; then
+  cat <<EOF
+  LUKS parolu:  $LUKS_PASSWORD   (təsadüfi yaradıldı — qeyd edin!)
+EOF
+fi
+cat <<EOF
 
 İndi USB/ISO-nu çıxarıb komputeri yenidən başlada bilərsiniz.
 Sistem SSD-dən $DISK üzərindən açılacaq (UEFI-də Secure Boot söndürülməlidir).

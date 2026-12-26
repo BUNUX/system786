@@ -1,0 +1,9 @@
+#!/bin/sh
+# Launch cosmic-greeter with the proper wgpu backend: GL only on VMs and
+# software-rendered systems, default Vulkan on real GPU drivers.
+if [ -z "${WGPU_BACKEND:-}" ] && [ -x /usr/local/bin/system786-wgpu-detect ]; then
+    if /usr/local/bin/system786-wgpu-detect; then
+        export WGPU_BACKEND=gl
+    fi
+fi
+exec /usr/bin/cosmic-greeter-start

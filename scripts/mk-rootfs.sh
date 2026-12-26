@@ -11,6 +11,13 @@ source "$S360/scripts/kernel-env.sh"
 export TAR_OPTIONS="--no-same-owner"
 TARGET="$S360/rootfs/full"
 
+# Run a command inside the target with /proc mounted in a private
+# user+mount+PID namespace.  Package postinst scripts (notably OpenJDK) check
+# for a mounted /proc, which the unprivileged chroot alone cannot provide.
+chroot_cmd() {
+  unshare -Ur -m -p -f --mount-proc="$TARGET/proc" chroot "$TARGET" "$@"
+}
+
 # chown() shim: dpkg must not abort on unmapped groups (shadow, mail, ...).
 gcc -shared -fPIC -O2 -o "$S360/build/chown-shim.so" "$S360/scripts/chown-shim.c"
 
@@ -19,7 +26,7 @@ if [ ! -d "$TARGET/etc" ]; then
     --components=main,universe \
     --keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg \
     --setup-hook="mkdir -p \"\$1\"/usr/lib \"\$1\"/etc && install -m 0644 $S360/build/chown-shim.so \"\$1\"/usr/lib/chown-shim.so && echo /usr/lib/chown-shim.so > \"\$1\"/etc/ld.so.preload" \
-    --include="fuse libfuse2t64 fonts-dejavu-core fonts-liberation \
+    --include="fuse3 libfuse2t64 fonts-dejavu-core fonts-liberation \
       libgtk-3-0t64 libdbus-glib-1-2 libdbus-1-3 libasound2t64 libpulse0 \
       libxtst6 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \
       libxcb-shm0 libx11-xcb1 libxcursor1 libxi6 libxt6t64 libegl1 libgl1 \
@@ -58,7 +65,7 @@ fi
 # --- desktop + applications (inside the user namespace) --------------------
 if [ ! -x "$TARGET/usr/bin/cosmic-session" ]; then
   cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
-  unshare -Ur chroot "$TARGET" /bin/bash -c '
+  chroot_cmd /bin/bash -c '
     set -e
     export DEBIAN_FRONTEND=noninteractive
     apt-get -o APT::Sandbox::User=root update
@@ -70,12 +77,12 @@ if [ ! -x "$TARGET/usr/bin/cosmic-session" ]; then
       bluez blueman network-manager network-manager-gnome wpasupplicant iw \
       rustc cargo lua5.4 openjdk-21-jdk \
       libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3 \
-      cryptsetup zenity 7zip linux-firmware wireless-regdb nouveau-firmware || true
+      cryptsetup zenity 7zip
     # network-manager-openvpn postinst tries to create a user/group; single-id
     # user namespaces cannot chown to those ids, so neutralise that script.
     if [ -f /var/lib/dpkg/info/network-manager-openvpn.postinst ]; then
       printf "#!/bin/sh\nexit 0\n" > /var/lib/dpkg/info/network-manager-openvpn.postinst
-      chmod +x /var/lib/dpkg/info/network-manager-openvpn.postinst
+      chmod 0755 /var/lib/dpkg/info/network-manager-openvpn.postinst
     fi
     dpkg --configure -a
     apt-get -o APT::Sandbox::User=root clean
@@ -86,19 +93,19 @@ fi
 # Runs on existing rootfs trees too, so upgrading a v0.20 rootfs with
 # `make rootfs` adds the 32-bit userspace, Vulkan/OpenGL drivers, Wine/Lutris,
 # Steam, GameMode/MangoHud, VA-API video acceleration and a few free games.
-if ! unshare -Ur chroot "$TARGET" dpkg --print-foreign-architectures | grep -qx i386; then
-  unshare -Ur chroot "$TARGET" dpkg --add-architecture i386
+if ! chroot_cmd dpkg --print-foreign-architectures | grep -qx i386; then
+  chroot_cmd dpkg --add-architecture i386
 fi
 
 if [ ! -f "$TARGET/etc/system786-gaming-stack" ]; then
   cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
-  unshare -Ur chroot "$TARGET" /bin/bash -c '
+  chroot_cmd /bin/bash -c '
     set -e
     export DEBIAN_FRONTEND=noninteractive
     apt-get -o APT::Sandbox::User=root update
     apt-get -o APT::Sandbox::User=root -y -f install
-    # NOTE: no linux-firmware here; it is installed by the desktop block on a
-    # fresh rootfs and is already present in existing images.
+    # linux-firmware is installed and verified later by the dedicated
+    # firmware block (dpkg-tracked, not copied by hand).
     apt-get -o APT::Sandbox::User=root -y --no-install-recommends install \
       lutris wine wine64 wine32:i386 winetricks \
       gamemode mangohud \
@@ -126,7 +133,7 @@ fi
 # V4L2 capture plugins, zbar, guvcview and qrencode.
 if [ ! -f "$TARGET/etc/system786-camera-stack" ]; then
   cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
-  unshare -Ur chroot "$TARGET" /bin/bash -c '
+  chroot_cmd /bin/bash -c '
     set -e
     export DEBIAN_FRONTEND=noninteractive
     apt-get -o APT::Sandbox::User=root update
@@ -146,46 +153,145 @@ fi
 # --- disk installer stack (format SSD/HDD, install system786, GRUB) --------
 if [ ! -f "$TARGET/etc/system786-installer-stack" ]; then
   cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
-  unshare -Ur chroot "$TARGET" /bin/bash -c '
+  chroot_cmd /bin/bash -c '
     set -e
     export DEBIAN_FRONTEND=noninteractive
     apt-get -o APT::Sandbox::User=root update
     apt-get -o APT::Sandbox::User=root -y --no-install-recommends install \
       initramfs-tools busybox-initramfs \
       grub-common grub2-common grub-pc-bin grub-efi-amd64-bin \
-      gdisk parted dosfstools rsync efibootmgr squashfs-tools
+      gdisk parted dosfstools rsync efibootmgr squashfs-tools \
+      cryptsetup cryptsetup-initramfs
     apt-get -o APT::Sandbox::User=root clean
   '
   touch "$TARGET/etc/system786-installer-stack"
 fi
 
 # --- GPU / WiFi firmware (AMD, NVIDIA, Intel, Realtek, MediaTek, ...) -------
-# Current builds already ship the Pop!_OS linux-firmware tree; install any
-# missing piece (e.g. Nouveau's legacy firmware, WiFi regulatory.db) for
-# existing rootfs trees.
+# Firmware must be tracked by dpkg/apt so unattended-upgrades can update it
+# (files copied into /lib/firmware without a package are invisible to updates
+# and initramfs firmware checks).  Verify package state, not just directories.
 missing_fw=()
-[ -d "$TARGET/lib/firmware/amdgpu" ] || missing_fw+=(linux-firmware)
-[ -d "$TARGET/lib/firmware/nouveau" ] || missing_fw+=(nouveau-firmware)
-[ -f "$TARGET/lib/firmware/regulatory.db" ] || missing_fw+=(wireless-regdb)
+fw_installed() {
+  chroot_cmd dpkg-query -W -f='${Status}\n' "$1" 2>/dev/null | grep -qx 'install ok installed'
+}
+fw_installed linux-firmware || missing_fw+=(linux-firmware)
+fw_installed wireless-regdb || missing_fw+=(wireless-regdb)
+fw_installed nouveau-firmware || missing_fw+=(nouveau-firmware)
 if [ ${#missing_fw[@]} -gt 0 ]; then
   cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
-  unshare -Ur chroot "$TARGET" /bin/bash -c "
+  chroot_cmd /bin/bash -c "
     set -e
     export DEBIAN_FRONTEND=noninteractive
     apt-get -o APT::Sandbox::User=root update
     apt-get -o APT::Sandbox::User=root -y --no-install-recommends install ${missing_fw[*]}
+    apt-get -o APT::Sandbox::User=root clean
   "
 fi
-
-# --- WGPU: force GL backend (Mesa llvmpipe Vulkan lacks shaderFloat16) ------
-# In VMs (and any software-rendered system) COSMIC iced apps crash with
-# "Shader requires capability SHADER_FLOAT16_IN_FLOAT32" on lavapipe.
-# Forcing wgpu onto OpenGL works everywhere; persisted in PAM's environment.
-if grep -q '^WGPU_BACKEND=' "$TARGET/etc/environment"; then
-  sed -i 's/^WGPU_BACKEND=.*/WGPU_BACKEND=gl/' "$TARGET/etc/environment"
-else
-  echo 'WGPU_BACKEND=gl' >> "$TARGET/etc/environment"
+if ! fw_installed linux-firmware; then
+  echo "XƏTA: linux-firmware paketi dpkg-də qeydiyyatdan keçmədi" >&2
+  exit 1
 fi
+if [ ! -f "$TARGET/lib/firmware/ctefx.bin" ] || \
+   [ ! -d "$TARGET/lib/firmware/amdgpu" ] || \
+   [ ! -f "$TARGET/lib/firmware/regulatory.db" ]; then
+  echo "XƏTA: əsas firmware faylları yoxdur (linux-firmware/wireless-regdb)" >&2
+  exit 1
+fi
+
+# --- maintenance, Flatpak/COSMIC Store, DKMS, printing, power management ---
+if [ ! -f "$TARGET/etc/system786-system-stack" ]; then
+  cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
+  chroot_cmd /bin/bash -c '
+    set -e
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -o APT::Sandbox::User=root update
+    apt-get -o APT::Sandbox::User=root -y --no-install-recommends install \
+      flatpak dkms build-essential libelf1t64 \
+      unattended-upgrades cups cups-pk-helper printer-driver-all \
+      tlp thermald fwupd cryptsetup cryptsetup-initramfs
+    apt-get -o APT::Sandbox::User=root clean
+  '
+  chroot_cmd flatpak remote-add --if-not-exists --system \
+    flathub https://flathub.org/repo/flathub.flatpakrepo || \
+    echo "XƏBƏRDARLIQ: Flathub remote əlavə edilə bilmədi" >&2
+  touch "$TARGET/etc/system786-system-stack"
+fi
+mkdir -p "$TARGET/etc/apt/apt.conf.d"
+# In minimal chroot installs debconf may not materialise the default policy;
+# make sure Ubuntu's stock Ubuntu/security origins are present before we add
+# the Pop!_OS release origin below (apt appends list values across files).
+if [ ! -f "$TARGET/etc/apt/apt.conf.d/50unattended-upgrades" ] && \
+   [ -f "$TARGET/usr/share/unattended-upgrades/50unattended-upgrades" ]; then
+  install -m 0644 "$TARGET/usr/share/unattended-upgrades/50unattended-upgrades" \
+    "$TARGET/etc/apt/apt.conf.d/50unattended-upgrades"
+fi
+cat > "$TARGET/etc/apt/apt.conf.d/20auto-upgrades" <<'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+EOF
+cat > "$TARGET/etc/apt/apt.conf.d/52system786-unattended-upgrades" <<'EOF'
+// Also pick up COSMIC / kernel / firmware updates from the Pop!_OS repo.
+Unattended-Upgrade::Allowed-Origins {
+    "pop-os-release:noble";
+};
+EOF
+mkdir -p "$TARGET/etc/systemd/system/multi-user.target.wants"
+for svc in tlp.service thermald.service cups.service fwupd.service \
+           unattended-upgrades.service; do
+  for unitdir in /usr/lib/systemd/system /lib/systemd/system; do
+    if [ -f "$TARGET$unitdir/$svc" ]; then
+      ln -sf "$unitdir/$svc" \
+        "$TARGET/etc/systemd/system/multi-user.target.wants/$svc"
+      break
+    fi
+  done
+done
+mkdir -p "$TARGET/etc/systemd/system/timers.target.wants"
+for timer in apt-daily.timer apt-daily-upgrade.timer fwupd-refresh.timer; do
+  for unitdir in /usr/lib/systemd/system /lib/systemd/system; do
+    if [ -f "$TARGET$unitdir/$timer" ]; then
+      ln -sf "$unitdir/$timer" \
+        "$TARGET/etc/systemd/system/timers.target.wants/$timer"
+      break
+    fi
+  done
+done
+
+# --- WGPU: force GL only on VMs / software rendering ----------------------
+# Mesa llvmpipe/lavapipe Vulkan lacks shaderFloat16, so COSMIC/iced apps crash
+# with "Shader requires capability SHADER_FLOAT16_IN_FLOAT32" on lavapipe.
+# Real GPU drivers (amdgpu/radeon/i915/xe/nouveau) keep the Vulkan backend;
+# profile.d and the greeter wrapper force GL only when no hardware DRM driver
+# is active.  Drop the old unconditional /etc/environment override.
+sed -i '/^WGPU_BACKEND=/d' "$TARGET/etc/environment"
+install -m 0755 "$S360/scripts/system786-wgpu-detect" \
+  "$TARGET/usr/local/bin/system786-wgpu-detect"
+install -d "$TARGET/etc/profile.d"
+cat > "$TARGET/etc/profile.d/10-system786-wgpu.sh" <<'EOF'
+# system786: force wgpu OpenGL only when no hardware GPU driver is active.
+if [ -z "${WGPU_BACKEND:-}" ] && command -v system786-wgpu-detect >/dev/null 2>&1; then
+    if system786-wgpu-detect; then
+        export WGPU_BACKEND=gl
+    fi
+fi
+EOF
+install -m 0755 "$S360/scripts/system786-greeter-start" \
+  "$TARGET/usr/local/bin/system786-greeter-start"
+install -m 0755 "$S360/scripts/system786-start-cosmic" \
+  "$TARGET/usr/local/bin/start-cosmic"
+mkdir -p "$TARGET/etc/greetd"
+cat > "$TARGET/etc/greetd/cosmic-greeter.toml" <<'EOF'
+[terminal]
+vt = "1"
+
+[general]
+service = "cosmic-greeter"
+
+[default_session]
+command = "/usr/local/bin/system786-greeter-start"
+user = "cosmic-greeter"
+EOF
 
 # --- audio: allow PipeWire in root's COSMIC session -------------------------
 # Ubuntu's PipeWire user units ship with ConditionUser=!root, so they never
@@ -202,10 +308,10 @@ done
 
 # --- accounts: live sudo user, default root/live passwords ------------------
 if ! grep -q '^live:' "$TARGET/etc/passwd"; then
-  unshare -Ur chroot "$TARGET" /usr/sbin/useradd -M -u 1000 -U \
+  chroot_cmd /usr/sbin/useradd -M -u 1000 -U \
     -d /home/live -s /bin/bash -c "Live User" live
 fi
-unshare -Ur chroot "$TARGET" /usr/sbin/usermod -aG \
+chroot_cmd /usr/sbin/usermod -aG \
   adm,dialout,cdrom,floppy,sudo,audio,dip,video,plugdev,netdev,bluetooth,render,input \
   live
 mkdir -p "$TARGET/home/live"
@@ -213,9 +319,11 @@ for f in .bashrc .profile .bash_logout; do
   [ -e "$TARGET/home/live/$f" ] || \
     install -m 0644 "$TARGET/etc/skel/$f" "$TARGET/home/live/$f"
 done
-# Default credentials (documented in README.md): root/root and live/live.
-printf 'root:root\nlive:live\n' | \
-  unshare -Ur chroot "$TARGET" /usr/sbin/chpasswd -c SHA512
+# Live ISO credentials: live / live (admin, can change password in Settings).
+# The root account is locked; use `sudo -i` / `sudo -s` from live instead.
+printf 'live:live\n' | \
+  chroot_cmd /usr/sbin/chpasswd -c SHA512
+chroot_cmd /usr/sbin/usermod -L root
 
 # --- branding / identity ---------------------------------------------------
 echo system786 > "$TARGET/etc/hostname"
@@ -252,24 +360,23 @@ EOF
 rm -f "$TARGET/etc/resolv.conf"
 ln -s ../run/systemd/resolve/stub-resolv.conf "$TARGET/etc/resolv.conf"
 
-# --- serial console getty (debug shell) ------------------------------------
+# --- serial console getty (normal login prompt, no root autologin) --------
+# A serial login prompt remains for debugging, but agetty asks for credentials;
+# the old root autologin debug shell is removed.
+rm -rf "$TARGET/etc/systemd/system/serial-getty@ttyS0.service.d"
 mkdir -p "$TARGET/etc/systemd/system/getty.target.wants"
 ln -sf /usr/lib/systemd/system/serial-getty@.service \
       "$TARGET/etc/systemd/system/getty.target.wants/serial-getty@ttyS0.service"
-mkdir -p "$TARGET/etc/systemd/system/serial-getty@ttyS0.service.d"
-cat > "$TARGET/etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf" <<'EOF'
-[Service]
-ExecStart=
-ExecStart=-/sbin/agetty --autologin root --noclear %I $TERM
-EOF
 
-# --- COSMIC greeter: login screen / root <-> live account switching --------
+# --- COSMIC greeter: login screen (live account only; root locked) --------
 # Get text logins off tty1 so cosmic-greeter (greetd) owns it and is the
-# default display manager.  PAM no longer rejects root, so root can log in
-# from the greeter by choosing "Enter name manually" and typing "root".
+# default display manager.  PAM explicitly rejects root at the greeter.
 rm -rf "$TARGET/etc/systemd/system/getty@tty1.service.d"
 rm -f  "$TARGET/etc/systemd/system/getty.target.wants/getty@tty1.service"
-sed -i '/pam_succeed_if\.so user != root/d' "$TARGET/etc/pam.d/cosmic-greeter"
+if ! grep -q 'pam_succeed_if\.so user != root' "$TARGET/etc/pam.d/cosmic-greeter"; then
+  sed -i '/pam_nologin\.so/a auth    required        pam_succeed_if.so user != root quiet' \
+    "$TARGET/etc/pam.d/cosmic-greeter"
+fi
 ln -sf /usr/lib/systemd/system/cosmic-greeter.service \
        "$TARGET/etc/systemd/system/display-manager.service"
 ln -sf /usr/lib/systemd/system/cosmic-greeter-daemon.service \
@@ -334,7 +441,16 @@ rm -f "$TARGET/root/.config/autostart/firefox-appimage.desktop"
 mkdir -p "$TARGET/opt/firefox"
 cp "$S360/appimage/Firefox.AppImage" "$TARGET/opt/firefox/Firefox.AppImage"
 cp "$S360/appimage/MPL-2.0.txt"      "$TARGET/opt/firefox/MPL-2.0.txt"
-chmod +x "$TARGET/opt/firefox/Firefox.AppImage"
+chmod 0755 "$TARGET/opt/firefox/Firefox.AppImage"
+
+# --- isokotrakk2 text editor AppImage --------------------------------------
+install -Dm0755 "$S360/appimage/isokotrakk2.appimage" \
+  "$TARGET/opt/apps/isokotrakk2.appimage"
+ln -sfn /opt/apps/isokotrakk2.appimage "$TARGET/usr/local/bin/isokotrakk2"
+install -Dm0644 "$S360/appimage/isokotrakk2.AppDir/isokotrakk2.desktop" \
+  "$TARGET/usr/share/applications/isokotrakk2.desktop"
+install -Dm0644 "$S360/appimage/isokotrakk2.AppDir/isokotrakk2.png" \
+  "$TARGET/usr/share/icons/hicolor/128x128/apps/isokotrakk2.png"
 
 # --- desktop entries --------------------------------------------------------
 mkdir -p "$TARGET/usr/share/applications"
@@ -356,6 +472,25 @@ rm -f "$TARGET/etc/ld.so.preload" "$TARGET/usr/lib/chown-shim.so" \
 # Custom desktop launchers for the preinstalled games (Steam/Lutris/Wine ship
 # their own .desktop entries and icons).
 mkdir -p "$TARGET/usr/share/applications"
+
+# Optional extras shipped in v0.30 and preserved: cargoz GUI + LUKS helper.
+install -Dm0755 "$S360/extras/cargoz/cargoz" "$TARGET/usr/local/bin/cargoz"
+install -Dm0755 "$S360/extras/cargoz/cargoz-gui.sh" \
+  "$TARGET/opt/cargoz-gui/cargoz-gui.sh"
+install -Dm0755 "$S360/extras/cargoz/uninstall.sh" \
+  "$TARGET/opt/cargoz-gui/uninstall.sh"
+install -Dm0644 "$S360/extras/cargoz/cargoz-gui.desktop" \
+  "$TARGET/usr/share/applications/cargoz-gui.desktop"
+install -Dm0755 "$S360/extras/luks/luks-helper.sh" \
+  "$TARGET/opt/system786/luks/luks-helper.sh"
+install -Dm0644 "$S360/extras/luks/README.md" \
+  "$TARGET/opt/system786/luks/README.md"
+install -Dm0644 "$S360/extras/system786/README.md" \
+  "$TARGET/opt/system786/README.md"
+
+# system786 terminal monitoru (təmiz Python/curses, veb texnologiyası yoxdur).
+install -m 0755 "$S360/scripts/system786-monitor.py" \
+  "$TARGET/usr/local/bin/system786-monitor"
 
 # system786 QR code reader (webcam preview + zbar decoding, GTK4/GStreamer).
 install -m 0755 "$S360/scripts/system786-qr-scanner.py" \
@@ -423,23 +558,58 @@ find "$TARGET/tmp" "$TARGET/var/tmp" -mindepth 1 -maxdepth 1 \
 chmod 1777 "$TARGET/tmp" "$TARGET/var/tmp"
 
 # --- kernel modules: GPU (amdgpu/radeon/nouveau/i915/xe), audio, WiFi, BT ---
-if [ -d "$S360/build/kernel-modules/lib/modules" ]; then
-  rm -rf "$TARGET/lib/modules"
-  mkdir -p "$TARGET/lib/modules"
-  cp -a "$S360/build/kernel-modules/lib/modules/." "$TARGET/lib/modules/"
-else
-  echo "XƏBƏRDARLIQ: build/kernel-modules yoxdur (əvvəlcə: make kernel)" >&2
-fi
+KVER="7.4.0-system786"
+KMOD_SRC="$S360/build/kernel-modules/lib/modules/$KVER"
+[ -d "$KMOD_SRC" ] || {
+  echo "XƏTA: build/kernel-modules/lib/modules/$KVER yoxdur (əvvəlcə: make kernel)" >&2
+  exit 1
+}
+rm -rf "$TARGET/lib/modules"
+mkdir -p "$TARGET/lib/modules"
+cp -a "$S360/build/kernel-modules/lib/modules/." "$TARGET/lib/modules/"
 
-# Kernel config in /boot for initramfs-tools / module rebuilds.
+# Kernel config / System.map / headers in /boot and /usr/src.
+[ -f "$S360/kernel/config-7.4-system786" ] || {
+  echo "XƏTA: kernel/config-7.4-system786 tapılmadı" >&2
+  exit 1
+}
+[ -f "$S360/kernel/src/System.map" ] && [ -f "$S360/kernel/src/Module.symvers" ] || {
+  echo "XƏTA: kernel qurulmayıb (System.map/Module.symvers yoxdur; əvvəlcə: make kernel)" >&2
+  exit 1
+}
 mkdir -p "$TARGET/boot"
-if [ -f "$S360/kernel/config-7.3.10-system786" ]; then
-  install -m 0644 "$S360/kernel/config-7.3.10-system786" \
-    "$TARGET/boot/config-7.3.10-system786"
-fi
-if [ -f "$S360/kernel/src/System.map" ]; then
-  install -m 0644 "$S360/kernel/src/System.map" \
-    "$TARGET/boot/System.map-7.3.10-system786"
-fi
+install -m 0644 "$S360/kernel/config-7.4-system786" \
+  "$TARGET/boot/config-$KVER"
+install -m 0644 "$S360/kernel/src/System.map" \
+  "$TARGET/boot/System.map-$KVER"
+HEADERS="$TARGET/usr/src/linux-headers-$KVER"
+rm -rf "$HEADERS"
+mkdir -p "$HEADERS"
+# Minimal build tree sufficient for out-of-tree / DKMS modules.
+for item in Makefile .config Module.symvers System.map \
+            modules.order modules.builtin modules.builtin.modinfo; do
+  [ -e "$S360/kernel/src/$item" ] && cp -a "$S360/kernel/src/$item" "$HEADERS/"
+done
+for dir in include scripts arch/x86 tools/objtool tools/build; do
+  [ -d "$S360/kernel/src/$dir" ] || continue
+  mkdir -p "$HEADERS/$(dirname "$dir")"
+  cp -a "$S360/kernel/src/$dir" "$HEADERS/$dir"
+done
+mkdir -p "$TARGET/lib/modules/$KVER"
+ln -sfn "/usr/src/linux-headers-$KVER" "$TARGET/lib/modules/$KVER/build"
+ln -sfn "/usr/src/linux-headers-$KVER" "$TARGET/lib/modules/$KVER/source"
+# Make sure running `make rootfs` on an existing tree does not leave an old
+# kernel's modules behind (we removed /lib/modules above).
 
+COSMIC_VER="$(chroot_cmd dpkg-query -W -f='${Version}' cosmic-session 2>/dev/null || true)"
+COSMIC_GREETER_VER="$(chroot_cmd dpkg-query -W -f='${Version}' cosmic-greeter 2>/dev/null || true)"
+case "$COSMIC_VER" in
+  1.12.*) ;;
+  *) echo "XƏTA: COSMIC 1.12 tələb olunur, cosmic-session versiyası: ${COSMIC_VER:-naməlum}" >&2; exit 1 ;;
+esac
+case "$COSMIC_GREETER_VER" in
+  1.12.*) ;;
+  *) echo "XƏTA: COSMIC 1.12 tələb olunur, cosmic-greeter versiyası: ${COSMIC_GREETER_VER:-naməlum}" >&2; exit 1 ;;
+esac
+echo "COSMIC: session $COSMIC_VER, greeter $COSMIC_GREETER_VER"
 echo "rootfs hazırdır: $TARGET"

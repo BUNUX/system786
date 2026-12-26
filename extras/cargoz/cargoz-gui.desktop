@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=cargoz GUI
+Comment=.cargoz paket meneceri (GUI)
+Exec=/opt/cargoz-gui/cargoz-gui.sh
+Icon=package-x-generic
+Terminal=false
+Categories=Development;Utility;

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Return 0 when wgpu must use the OpenGL backend (VM / software rendering or
+# no active hardware DRM driver); return 1 when a real GPU driver is loaded.
+[ "${SYSTEM786_FORCE_WGPU_GL:-0}" = "1" ] && exit 0
+
+found_hw=0
+for drvpath in /sys/class/drm/card[0-9]*/device/driver; do
+    [ -L "$drvpath" ] || continue
+    drv="$(basename "$(readlink -f "$drvpath")")"
+    case "$drv" in
+        amdgpu|radeon|i915|xe|nouveau|nvidia|i810|gma500|msm|vc4|panfrost|etnaviv|lima|v3d)
+            found_hw=1
+            ;;
+    esac
+done
+[ "$found_hw" -eq 1 ] && exit 1
+exit 0

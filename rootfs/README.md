@@ -6,9 +6,11 @@ The full userland (`rootfs/full/`) is **generated** by
 - Base: Ubuntu noble (amd64) + Pop!_OS `release` repo (COSMIC packages),
   built with `mmdebstrap` in a user namespace (no sudo required).
 - Graphics: Pop!_OS Mesa 26.1.6 (OpenGL, RADV/Vulkan, NVK/Vulkan, ANV/Intel)
-  and `libvulkan1`; `WGPU_BACKEND=gl` is set in `/etc/environment` so
-  COSMIC/iced apps use OpenGL instead of llvmpipe Vulkan (which lacks
-  `shaderFloat16` in VMs). VA-API drivers (`va-driver-all`, `mesa-va-drivers`,
+  and `libvulkan1`. `WGPU_BACKEND=gl` is applied automatically only on VMs /
+  software rendering (`system786-wgpu-detect` + greeter wrapper +
+  `/etc/profile.d`, because llvmpipe Vulkan lacks `shaderFloat16`); hardware
+  AMD/Intel/NVIDIA (nouveau) GPUs keep the Vulkan backend. VA-API drivers
+  (`va-driver-all`, `mesa-va-drivers`,
   `intel-media-va-driver`, `i965-va-driver`, `vainfo`) are installed and
   FFmpeg/extra codecs + GStreamer VA-API/libav plugins enable hardware video
   decoding in Firefox/COSMIC Player. The 32-bit i386 userspace drivers
@@ -18,7 +20,8 @@ The full userland (`rootfs/full/`) is **generated** by
   `nouveau`, Intel `i915`/`xe`, and VM display drivers (`virtio-gpu`, `bochs`,
   `qxl`, `cirrus`, `vmwgfx`, `simpledrm`/`efifb`) are built and their modules
   are copied from `build/kernel-modules` into `/lib/modules/` (plus
-  `/boot/config-7.3.10-system786` for initramfs-tools). Firmware covers
+  `/boot/config-7.4.0-system786`, `/usr/src/linux-headers-7.4.0-system786`
+  and DKMS/build-essential for out-of-tree modules). Firmware covers
   AMD (`amdgpu`), NVIDIA (`nvidia/<chip>` GSP/GR/ACR and legacy
   `nouveau-firmware`), Intel, WiFi/Bluetooth and `wireless-regdb`
   (`regulatory.db`).
@@ -34,12 +37,15 @@ The full userland (`rootfs/full/`) is **generated** by
   support and `ntfs-3g`/`exfatprogs` let you use game libraries on external
   drives.
 - Desktop: COSMIC (Wayland) with `cosmic-greeter` login screen; runtime
-  accounts `live` (UID 1000, admin, video/render/input/bluetooth groups,
-  password `live`) and `root` (password `root`, selectable in the greeter via
-  *Enter name manually...*). Log out to switch accounts; `live` can change its
-  password from COSMIC Settings → System & accounts → Users.
+  account `live` (UID 1000, admin, video/render/input/bluetooth groups;
+  password `live` on the live ISO, installer sets a chosen/random password on
+  installed systems). The `root` account is locked and rejected by greeter
+  PAM; use `sudo` from `live`. Serial `ttyS0` getty has no root autologin.
+- Maintenance/security: `unattended-upgrades`, `flatpak` with the Flathub
+  remote (COSMIC Store), CUPS + printer drivers, `tlp`, `thermald`, `dkms`,
+  `build-essential` and kernel headers.
 - Audio: PipeWire + WirePlumber + `pipewire-pulse`, enabled for both `live`
-  and `root` sessions; kernel HDA/HDMI, USB and Intel SOF audio drivers.
+  and `root` sessions; kernel HDA/HDMI and USB audio drivers.
 - Networking: NetworkManager (Ethernet + WiFi) with systemd-resolved; WiFi
   firmware for Intel, Realtek, MediaTek, Atheros, Broadcom.
 - Firefox AppImage starts from system XDG autostart after a short delay (so
@@ -47,8 +53,10 @@ The full userland (`rootfs/full/`) is **generated** by
   is applied to system, `root` and `live` COSMIC background configs.
 - SSD/HDD quraşdırıcısı: **system786 Quraşdırıcı** (GTK4 GUI,
   `/usr/local/bin/system786-installer-gui`) və CLI
-  `/usr/local/bin/system786-install`. GPT (BIOS boot + EFI + ext4) yaradır,
-  rootfs-i açır, kernel/initramfs/GRUB-u BIOS + UEFI üçün quraşdırır;
+  `/usr/local/bin/system786-install`. GPT (BIOS boot + EFI + ext4 + swapfile,
+  optional `--encrypt` LUKS2 with separate `/boot`) yaradır, rootfs-i açır,
+  `live` password (chosen/random, root locked) təyin edir, kernel/initramfs/
+  GRUB-u BIOS + UEFI üçün quraşdırır;
   `grub-pc-bin`, `grub-efi-amd64-bin`, `gdisk`, `parted`, `dosfstools`,
   `rsync`, `efibootmgr`, `squashfs-tools`, `initramfs-tools` paketləri daxildir.
   Live ISO-da avtomatik açılır, `live` üçün parolsuz sudo qaydası var.

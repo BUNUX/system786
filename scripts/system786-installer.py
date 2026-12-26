@@ -28,6 +28,11 @@ def run_capture(cmd):
 
 
 def resolve_disk(dev):
+    out = run_capture(["lsblk", "-srpno", "NAME,TYPE", dev])
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == "disk":
+            return parts[0]
     while dev and os.path.exists(dev):
         pk = run_capture(["lsblk", "-no", "PKNAME", dev]).splitlines()
         pk = pk[0].strip() if pk else ""
@@ -88,8 +93,8 @@ class InstallerWindow(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app)
         self.set_title("system786 Quraşdırıcı")
-        self.set_default_size(820, 720)
-        self.set_size_request(620, 560)
+        self.set_default_size(820, 780)
+        self.set_size_request(640, 600)
 
         self.disks = []
         self.proc = None
@@ -111,8 +116,9 @@ class InstallerWindow(Gtk.ApplicationWindow):
             label=(
                 "system786-nı daxili SSD/HDD-yə quraşdırın ki, gələcəkdə live USB "
                 "olmadan birbaşa diskdən açılsın.\n"
-                "GPT sxemi: 1 MiB BIOS boot + 512 MiB EFI (FAT32) + qalan hissə ext4. "
-                "Həm BIOS, həm də UEFI boot dəstəklənir."
+                "GPT sxemi: 1 MiB BIOS boot + 512 MiB EFI (FAT32) + qalan hissə ext4 "
+                "və /swapfile. İstəyə görə LUKS2 disk şifrələməsi (ayrıca /boot). "
+                "Həm BIOS, həm də UEFI boot dəstəklənir; root hesabı kilidlənir."
             )
         )
         intro.set_wrap(True)
@@ -140,6 +146,43 @@ class InstallerWindow(Gtk.ApplicationWindow):
         self.refresh_btn.connect("clicked", lambda *_: self.refresh_disks())
         disk_row.append(self.refresh_btn)
         root.append(disk_row)
+
+        def add_password_row(label_text, placeholder):
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            label = Gtk.Label(label=label_text)
+            label.set_size_request(250, -1)
+            label.set_xalign(0)
+            row.append(label)
+            entry = Gtk.Entry()
+            entry.set_visibility(False)
+            entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+            entry.set_placeholder_text(placeholder)
+            entry.set_hexpand(True)
+            row.append(entry)
+            confirm_entry = Gtk.Entry()
+            confirm_entry.set_visibility(False)
+            confirm_entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+            confirm_entry.set_placeholder_text("Təkrar")
+            confirm_entry.set_size_request(170, -1)
+            row.append(confirm_entry)
+            return row, entry, confirm_entry
+
+        live_row, self.live_pw, self.live_pw2 = add_password_row(
+            "Live istifadəçi parolu (boş = təsadüfi):", "yeni parol"
+        )
+        root.append(live_row)
+
+        self.encrypt = Gtk.CheckButton(
+            label="Diski LUKS2 ilə şifrələ (ayrıca /boot yaradılır, açılışda LUKS parolu soruşulacaq)"
+        )
+        self.encrypt.set_wrap(True)
+        self.encrypt.connect("toggled", lambda *_: self.update_sensitivity())
+        root.append(self.encrypt)
+
+        luks_row, self.luks_pw, self.luks_pw2 = add_password_row(
+            "LUKS şifrələmə parolu:", "LUKS parolu"
+        )
+        root.append(luks_row)
 
         self.confirm = Gtk.CheckButton(
             label="Bütün məlumatların silinəcəyini başa düşürəm və bu diski formatlayıb system786 quraşdırmaq istəyirəm."
@@ -202,6 +245,12 @@ class InstallerWindow(Gtk.ApplicationWindow):
         self.refresh_btn.set_sensitive(not self.running)
         self.dropdown.set_sensitive(not self.running)
         self.confirm.set_sensitive(not self.running)
+        self.encrypt.set_sensitive(not self.running)
+        self.live_pw.set_sensitive(not self.running)
+        self.live_pw2.set_sensitive(not self.running)
+        luks_active = (not self.running) and self.encrypt.get_active()
+        self.luks_pw.set_sensitive(luks_active)
+        self.luks_pw2.set_sensitive(luks_active)
 
     def refresh_disks(self):
         if self.running:
@@ -240,6 +289,21 @@ class InstallerWindow(Gtk.ApplicationWindow):
             return
         if not self.confirm.get_active():
             return
+        live_pw = self.live_pw.get_text()
+        live_pw2 = self.live_pw2.get_text()
+        if live_pw or live_pw2:
+            if not live_pw or live_pw != live_pw2:
+                self.status.set_text("Live parolu ilə təkrarı uyğun deyil (və ya boşdur).")
+                return
+        encrypt = self.encrypt.get_active()
+        luks_pw = ""
+        luks_pw2 = ""
+        if encrypt:
+            luks_pw = self.luks_pw.get_text()
+            luks_pw2 = self.luks_pw2.get_text()
+            if not luks_pw or luks_pw != luks_pw2:
+                self.status.set_text("LUKS parolu və təkrarı boş ola bilməz və uyğun olmalıdır.")
+                return
         self.running = True
         self.success = False
         self.reboot_btn.set_visible(False)
@@ -252,17 +316,28 @@ class InstallerWindow(Gtk.ApplicationWindow):
         self.update_sensitivity()
 
         cmd = [INSTALLER, "--disk", dev, "--yes"]
+        stdin_text = ""
+        if live_pw:
+            cmd.append("--password-stdin")
+            stdin_text += live_pw + "\n"
+        if encrypt:
+            cmd += ["--encrypt", "--luks-password-stdin"]
+            stdin_text += luks_pw + "\n"
         if os.geteuid() != 0:
             cmd = ["sudo", "-n"] + cmd
         try:
             self.proc = subprocess.Popen(
                 cmd,
+                stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 encoding="utf-8",
                 errors="replace",
                 bufsize=1,
             )
+            if self.proc.stdin is not None:
+                self.proc.stdin.write(stdin_text)
+                self.proc.stdin.close()
         except OSError as err:
             self.on_finished(127, str(err))
             return
@@ -299,6 +374,10 @@ class InstallerWindow(Gtk.ApplicationWindow):
                 f"Quraşdırma uğursuz oldu (kod {rc}). Yuxarıdakı jurnalı yoxlayın."
             )
             self.progress.set_visible(False)
+        self.live_pw.set_text("")
+        self.live_pw2.set_text("")
+        self.luks_pw.set_text("")
+        self.luks_pw2.set_text("")
         self.confirm.set_active(False)
         self.update_sensitivity()
         return False

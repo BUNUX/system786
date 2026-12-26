@@ -1,4 +1,4 @@
-# system786 v0.30.0
+# system786 v0.40.0
 
 Linux əsaslı hobbî əməliyyat sistemi: **özümüzün qurduğumuz Linux kernel** +
 Ubuntu noble userland + **COSMIC** masaüstü (Wayland) + **Firefox AppImage** (MPL-2.0).
@@ -7,10 +7,10 @@ Ubuntu noble userland + **COSMIC** masaüstü (Wayland) + **Firefox AppImage** (
 
 ## Xüsusiyyətlər
 
-- **Kernel:** Linux `7.3.10-system786`, mənbədən qurulur (x86_64); AMD
+- **Kernel:** Linux `7.4.0-system786`, mənbədən qurulur (x86_64); AMD
   (`amdgpu`, SI/CIK, Display Core, `radeon`), NVIDIA (`nouveau` + GSP/legacy
   firmware), Intel (`i915`, `xe`) və VM (`virtio-gpu`, `bochs`, `qxl`,
-  `cirrus`, `vmwgfx`, `simpledrm`) GPU drayverləri; HDA/analog/HDMI/USB/SOF
+  `cirrus`, `vmwgfx`, `simpledrm`) GPU drayverləri; HDA/analog/HDMI/USB
   audio; UVC veb-kamera (`uvcvideo`/V4L2)
 - **Userland:** Ubuntu noble (amd64) + Pop!_OS `release` repo (COSMIC) — systemd,
   glibc, Wayland; Pop!_OS Mesa 26.1.6 (OpenGL/Vulkan RADV/NVK/ANV/llvmpipe)
@@ -29,37 +29,48 @@ Ubuntu noble userland + **COSMIC** masaüstü (Wayland) + **Firefox AppImage** (
   Firefox və COSMIC Player-də video sürətləndirməsi
 - **Masaüstü:** COSMIC 1.12 (Wayland, `cosmic-comp`), COSMIC Term/Edit/Files/Store/Player/Viewer/Monitor/Reader, `cosmic-greeter` giriş ekranı, Firefox AppImage, isokotrakk2 mətn redaktoru, system786 wallpaper
 - **Səs:** PipeWire + WirePlumber + `pipewire-pulse` (ALSA sink/source), həm `live`, həm də `root` sessiyasında işləyir
-- **İstifadəçilər:** `live` (UID 1000, admin/`sudo`, parol `live`) və `root`
-  (parol `root`); hesablar arasında çıxış/giriş və COSMIC Settings-də parol dəyişmə
+- **İstifadəçilər:** `live` (UID 1000, admin/`sudo`; live ISO-da parol `live`,
+  quraşdırılmış sistemdə quraşdırıcı yeni/təsadüfi parol təyin edir) və
+  **kilidli `root`** (greeter-də qadağandır; `sudo` istifadə olunur). Live ISO-da
+  parol COSMIC Settings-də dəyişilə bilər
 - **Şəbəkə:** NetworkManager + WiFi (`wpa_supplicant`, firmware) və Ethernet
   (e1000, e1000e, r8169, igb/igc, virtio-net, pcnet32); Geniş WiFi drayver
   dəstəyi (Intel, Realtek, MediaTek, Atheros, Broadcom)
 - **Bluetooth:** `bluez` + `blueman` (kernel `BT`, `BT_HCIBTUSB`, `BT_HCIUART`, `BT_HCIVHCI`)
 - **Proqramlaşdırma:** Rust (`rustc`, `cargo`), Lua 5.4, Java (OpenJDK 21), GCC/G++
 - **Ofis:** LibreOffice (Writer, Calc, Impress)
-- **Digər:** 7zip, LUKS (`cryptsetup`), Ventoy, cargoz GUI
+- **Digər:** 7zip, LUKS (`cryptsetup` + `cryptsetup-initramfs` + `/opt/system786/luks/luks-helper.sh`), Ventoy media dəstəyi, cargoz GUI (`/usr/local/bin/cargoz`)
+- **Təhlükəsizlik/yeniləmə:** kök hesab kilidli, `ttyS0`-də root autologin yoxdur,
+  `unattended-upgrades` aktiv, `flatpak` + Flathub remote (COSMIC Store işlək),
+  CUPS/çap, `tlp`/`thermald`, custom kernel üçün `/usr/src/linux-headers-*` + DKMS
+- **Terminal monitoru:** `system786-monitor` — təmiz Python/curses ilə CPU
+  (nüvə üzrə), RAM/swap, disk, şəbəkə və ən aktiv prosesləri göstərən TUI
+  (`--once` bir kadr çap edir; JS/HTML/CSS istifadə etmir)
 - **Kernel panic ekranı:** ortada `786` loqosu, üstündə **"786 crashed!"**
 - **Boot:** BIOS (isolinux, avtomatik) və **UEFI** (GRUB) üçün bootable ISO;
   live init ISO-nu CD (`/dev/sr0`), Ventoy və ya USB-yə `dd` ilə yazılmış
   disks daxil olmaqla avtomatik tapır; həmçinin 20G ext4 disk image
   (`SIZE=32G make disk` ilə böyütmək olar)
-- **Persistence:** əlavə ext4 bölmə `system786-persist` etiketi ilə varsa live
+- **Persistence:** əlavə ext4 bölmə `sys786-persist` etiketi ilə (və ya
+  `system786_persist=LABEL` kernel parametri ilə göstərilən etiketlə) varsa live
   overlay onu upper layer kimi işlədir — quraşdırılan oyunlar, Steam
-  yükləmələri və parametrlər rebootdan sonra qalır. Bölmə yoxdursa 3 GB
-  RAM tmpfs overlay istifadə olunur
+  yükləmələri və parametrlər rebootdan sonra qalır. Bölmə yoxdursa RAM-in 50%-i
+  ölçüsündə tmpfs overlay istifadə olunur
 - **SSD-yə quraşdırma:** live sistemdə **system786 Quraşdırıcı** tətbiqi
   (`/usr/local/bin/system786-installer-gui` / `system786-install`) SSD/HDD-ni
-  formatlayır (GPT: BIOS boot + EFI + ext4), rootfs-i və kernel-i köçürür,
-  initramfs və GRUB-u (BIOS + UEFI, fallback `BOOTX64.EFI` daxil) quraşdırır.
+  formatlayır (GPT: BIOS boot + EFI + ext4 + `/swapfile`), rootfs-i və kernel-i
+  köçürür, initramfs və GRUB-u (BIOS + UEFI, fallback `BOOTX64.EFI` daxil)
+  quraşdırır. `--encrypt` ilə LUKS2 (ayrıca `/boot`) mümkündür. Quraşdırma
+  `live` üçün yeni (və ya təsadüfi) parol təyin edir, `root` kilidli qalır.
   Növbəti açılışlar USB/ISO olmadan birbaşa SSD-dən edilir
 - **Sudo tələb etmir (quruluş):** bütün quruluş user namespace (`unshare -Ur`) ilə gedir;
   işləyən sistemdə `live` hesabı `sudo` üçün `sudo` qrupundadır
-- **Qrafika backend-i:** `/etc/environment`-də `WGPU_BACKEND=gl` təyin olunub — llvmpipe
-  Vulkan `shaderFloat16` dəstəkləmədiyi üçün COSMIC (iced/wgpu) tətbiqləri OpenGL
-  backend ilə işləyir; real AMD/NVIDIA/Intel GPU-larda da OpenGL işləyir. Kernel
-  drayverləri `/lib/modules`-dən systemd/udev tərəfindən yüklənir; `bochs-drm`
-  (QEMU std VGA), `simpledrm` (UEFI framebuffer), `virtio-gpu`, `vmwgfx` və
-  `vboxvideo` dəstəklənir
+- **Qrafika backend-i:** `WGPU_BACKEND=gl` yalnız VM/llvmpipe kimi hardware DRM
+  drayveri olmayan sistemlərdə avtomatik təyin olunur (`system786-wgpu-detect`,
+  greeter wrapper və `/etc/profile.d`); real AMD/Intel/NVIDIA (nouveau) GPU-larda
+  Vulkan backend qalır. Kernel drayverləri `/lib/modules`-dən systemd/udev
+  tərəfindən yüklənir; `bochs-drm` (QEMU std VGA), `simpledrm` (UEFI framebuffer),
+  `virtio-gpu`, `vmwgfx` və `vboxvideo` dəstəklənir
 - **QEMU sürəti:** `make run` KVM əlçatan olduqda avtomatik `-enable-kvm -cpu host`
   işlədir. KVM olmadan (TCG) COSMIC-in proqram renderi çox yavaşdır və girişdən
   sonra ekran bir neçə dəqiqə boş/qara qala bilər. Firefox sessiya başlayandan
@@ -69,17 +80,15 @@ Ubuntu noble userland + **COSMIC** masaüstü (Wayland) + **Firefox AppImage** (
 
 | İstifadəçi | Parol | Qeyd |
 | --- | --- | --- |
-| `live` | `live` | `cosmic-greeter`-də **Live User**; UID 1000, admin (`sudo`) |
-| `root` | `root` | Greeter-də user menyusu → **Enter name manually...** → `root`; həmçinin `ttyS0` serial debug shell |
+| `live` | live ISO: `live`; quraşdırılmış: seçilən/təsadüfi | `cosmic-greeter`-də **Live User**; UID 1000, admin (`sudo`) |
+| `root` | kilidli | Greeter PAM-ı tərəfindən rədd edilir; `sudo -i` ilə `live`-dən istifadə edin |
 
-- `cosmic-greeter` açılışda işə düşür. `live` istifadəçisi siyahıda görünür; `root`
-  UID 1000-dən aşağı olduğu üçün siyahıda görünmür, amma user menyusundakı
-  **Enter name manually...** ilə əl ilə daxil edilə bilər.
-- Hesab dəyişmək üçün sessiyadan **Log Out** edin və greeter-də digər hesabı seçin.
-- Parolu dəyişmək: **COSMIC Settings → System & accounts → Users → Live User →
-  Change password**. Tələb olunan polkit **Authentication Required** pəncərəsində
-  cari `live` parolunu daxil edin; yeni parol dərhal `sudo` və greeter üçün qüvvəyə minir.
-  İlk girişdən sonra default parolları dəyişmək tövsiyə olunur.
+- `cosmic-greeter` açılışda işə düşür və yalnız `live` istifadəçisini göstərir.
+- `root` hesabı kilidlidir, `cosmic-greeter` PAM-ında root girişi qadağandır;
+  `ttyS0` serial getty normal login promptudur (root autologin yoxdur).
+- Quraşdırıcı hədəf sistemdə `live` üçün yeni parol (GUI/CLI-da verilməzsə
+  təsadüfi) təyin edir; `root` yenə kilidli qalır. Parolu dəyişmək:
+  **COSMIC Settings → System & accounts → Users → Live User → Change password**.
 
 ![COSMIC Settings Users](docs/cosmic-users-in-vm.png)
 
@@ -92,13 +101,15 @@ Ubuntu noble userland + **COSMIC** masaüstü (Wayland) + **Firefox AppImage** (
    Quraşdırıcı** pəncərəsi avtomatik gəlir (tətbiq menyusunda da var). Hədəf
    SSD/HDD-ni seçin, məlumatların silinəcəyini təsdiqləyin və **SSD-yə
    quraşdır** düyməsini basın. Quraşdırıcı diski GPT ilə bölür (1 MiB BIOS boot
-   + 512 MiB EFI FAT32 + qalan hissə ext4 `system786`), rootfs-i açıb köçürür,
-   kernel + initramfs yaradır, fstab-ı UUID-lərlə yazır və GRUB-u həm BIOS,
-   həm də UEFI üçün quraşdırır (`EFI/system786` və fallback
-   `EFI/BOOT/BOOTX64.EFI`). Sonra **Yenidən başlat** düyməsini basıb USB-ni
-   çıxarın — sistem SSD-dən işləyəcək. Terminaldan da mümkündür:
-   `sudo system786-install --disk /dev/nvme0n1` (və ya `--list`). Hədəf disk
-   **tam formatlanır**, live USB-nin öz diski qorunur.
+   + 512 MiB EFI FAT32 + qalan hissə ext4 `system786` + `/swapfile`), rootfs-i
+   açıb köçürür, kernel + initramfs yaradır, fstab-ı UUID-lərlə yazır və GRUB-u
+   həm BIOS, həm də UEFI üçün quraşdırır (`EFI/system786` və fallback
+   `EFI/BOOT/BOOTX64.EFI`). Yeni `live` parolu təyin edilir (verilməzsə təsadüfi
+   yaradılıb jurnalda göstərilir), `root` kilidlənir. Sonra **Yenidən başlat**
+   düyməsini basıb USB-ni çıxarın — sistem SSD-dən işləyəcək. Terminaldan da
+   mümkündür: `sudo system786-install --disk /dev/nvme0n1` (və ya `--list`).
+   LUKS2 ilə şifrələmə: `--encrypt` (ayrıca `/boot`, parol `--luks-password`
+   və ya təsadüfi). Hədəf disk **tam formatlanır**, live USB-nin öz diski qorunur.
 3. **Qrafika:** sistem açılışda AMD (`amdgpu`/`radeon`), NVIDIA (`nouveau`) və
    Intel (`i915`/`xe`) üçün uyğun drayveri və firmware-i avtomatik yükləyir.
    NVIDIA üçün açıq mənbə `nouveau` + rəsmi firmware daxildir (proprietary
@@ -106,10 +117,10 @@ Ubuntu noble userland + **COSMIC** masaüstü (Wayland) + **Firefox AppImage** (
    `simpledrm`/`snd_hda_intel` ilə işləyir, sonra GPU drayveri öz üzərinə götürür.
 4. **Persistence (yalnız live rejim üçün, istəyə bağlı):** əgər SSD-yə
    quraşdırma etmirsinizsə, USB-də və ya başqa diskdə boş bölmə yaradıb
-   `mkfs.ext4 -L system786-persist /dev/sdXn` ilə formatlayın. Live sistem bu
+   `mkfs.ext4 -L sys786-persist /dev/sdXn` ilə formatlayın. Live sistem bu
    bölməni overlay upper layer kimi istifadə edəcək; Steam oyunları,
    Lutris/Wine prefix-ləri və parametrlər rebootdan sonra qalır. Belə bölmə
-   olmasa 3 GB-lıq RAM overlay işləyir və dəyişikliklər rebootda silinir.
+   olmasa 50% RAM overlay işləyir və dəyişikliklər rebootda silinir.
    SSD-yə quraşdırılmış sistemdə bütün dəyişikliklər normal şəkildə qalır.
 5. **Oyunlar:** tətbiq menyusunda **Steam**, **Lutris**, **Wine**, oyunlar üçün
    **SuperTuxKart** və **OpenArena** var. Steam ilk açılışda öz klientini
@@ -160,7 +171,9 @@ make iso         # rootfs/full → build/system786.iso (BIOS + UEFI live ISO)
 içindəki drayver modulları (amdgpu, radeon, nouveau, xe, uvcvideo, WiFi, ...)
 `rootfs/full/lib/modules`-ə köçürülsün. Köhnə rootfs-i yeniləmək üçün sadəcə
 `make rootfs` işlətmək kifayətdir: o, əskik oyun/kamera paketlərini və
-modulları əlavə edir.
+modulları əlavə edir. `make check-scripts` bütün `.sh` fayllarında
+`chmod +x` / `chmod -x` əmrlərini qadağan edir (`install -m 0755` və ya
+`chmod 0755` istifadə olunur).
 
 ## İşə salma
 

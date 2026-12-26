@@ -1,0 +1,20 @@
+#!/bin/sh
+# Launch start-cosmic with the proper wgpu backend: GL only on VMs and
+# software-rendered systems, default Vulkan on real GPU drivers.
+if [ -z "${WGPU_BACKEND:-}" ] && [ -x /usr/local/bin/system786-wgpu-detect ]; then
+    if /usr/local/bin/system786-wgpu-detect; then
+        export WGPU_BACKEND=gl
+    fi
+fi
+# Make D-Bus/systemd user-activated COSMIC apps see the same backend choice.
+if [ -n "${WGPU_BACKEND:-}" ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+        timeout 2 systemctl --user set-environment WGPU_BACKEND="$WGPU_BACKEND" \
+            >/dev/null 2>&1 || true
+    fi
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && \
+       command -v dbus-update-activation-environment >/dev/null 2>&1; then
+        dbus-update-activation-environment WGPU_BACKEND >/dev/null 2>&1 || true
+    fi
+fi
+exec /usr/bin/start-cosmic "$@"

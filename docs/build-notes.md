@@ -25,11 +25,14 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
   cibləri də əlavə olunur.
 - Pop!_OS Mesa 26.1.6 (llvmpipe/EGL) və `libvulkan1` 1.3.280 (`mesa-vulkan-drivers`,
   `libllvm20` ilə) quraşdırılır.
-- `/etc/environment`-də `WGPU_BACKEND=gl` verilir. Səbəb: VM/llvmpipe Vulkan
+- `WGPU_BACKEND=gl` qlobal `/etc/environment`-dən silinir. VM/llvmpipe Vulkan
   `shaderFloat16` dəstəkləmir və COSMIC-in iced/wgpu tətbiqləri
-  `SHADER_FLOAT16_IN_FLOAT32` şader xətası ilə çökür. `pam_env` bu dəyəri login
-  shell-inə, `start-cosmic` isə systemd user mühitinə ötürür; buna görə bütün
-  COSMIC tətbiqləri OpenGL backend ilə işləyir.
+  `SHADER_FLOAT16_IN_FLOAT32` şader xətası ilə çökür; buna görə
+  `system786-wgpu-detect` yalnız hardware DRM drayveri (`amdgpu`, `radeon`,
+  `i915`, `xe`, `nouveau`, ...) olmayan sistemlərdə `WGPU_BACKEND=gl` qaytarır.
+  `/etc/profile.d/10-system786-wgpu.sh` login shell-lərinə, greeter wrapper-i
+  (`system786-greeter-start`) isə `cosmic-greeter`-ə tətbiq edir. Real
+  AMD/Intel/NVIDIA (nouveau) GPU-larda Vulkan backend qalır.
 - Kernel-də `DRM_BOCHS`, `DRM_SIMPLEDRM`, `FB_EFI`, `DRM_QXL`, `DRM_CIRRUS_QEMU`
   də əlavə edilib. QEMU-nun default `std` VGA-sı (`bochs-drm`) əvvəl `/dev/dri`
   yaratmırdı və `cosmic-greeter` sessiya yarada bilmədən çıxırdı; indi həm
@@ -46,23 +49,19 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
 
 - `cosmic-greeter.service` `display-manager.service` kimi aktivləşdirilir,
   `cosmic-greeter-daemon.service` işə salınır; `tty1` üzərindəki getty/autologin
-  və `/root/.bash_profile` silinir. `ttyS0` serial root debug shell olaraq qalır.
+  və `/root/.bash_profile` silinir. `ttyS0` serial getty normal login promptudur;
+  köhnə root autologin drop-in-i (`autologin.conf`) silinir.
 - `live` istifadəçisi UID/GID 1000 ilə yaradılır:
   `adm,dialout,cdrom,floppy,sudo,audio,dip,video,plugdev,netdev,bluetooth,render,input`
   qruplarına əlavə olunur. `/home/live` skelet faylları ilə doldurulur.
-- Default parollar `/etc/shadow`-da SHA512 ilə yazılır: `root:root` və
-  `live:live`. `/etc/hosts`-da `127.0.1.1 system786` saxlanılır ki, `sudo` host
-  adını həll edə bilsin.
-- `cosmic-greeter` PAM konfiqurasiyasından root-u rədd edən
-  `pam_succeed_if.so user != root` sətri silinir. `root` UID 1000-dən aşağı
-  olduğu üçün istifadəçi siyahısında görünmür; greeter-in user menyusundakı
-  **Enter name manually...** ilə əl ilə daxil edilir.
-- Sessiyada **Log Out** edib greeter-dən digər hesabla daxil olmaqla `live` və
-  `root` arasında keçid mümkündür.
-- `live` öz parolunu COSMIC Settings → System & accounts → Users səhifəsində
-  **Change password** ilə dəyişə bilər. AccountsService `SetPassword` çağırışı
-  polkit **Authentication Required** pəncərəsi açır; cari `live` parolu ilə
-  autentifikasiya olunandan sonra parol yenilənir.
+- Live ISO parolu `/etc/shadow`-da SHA512 ilə `live:live` yazılır; `root` hesabı
+  `usermod -L root` ilə kilidlənir. `/etc/hosts`-da `127.0.1.1 system786`
+  saxlanılır ki, `sudo` host adını həll edə bilsin.
+- `cosmic-greeter` PAM-ı root-u `pam_succeed_if.so user != root` ilə rədd edir.
+  Quraşdırılmış sistemdə `live` parolu quraşdırıcı tərəfindən verilən və ya
+  təsadüfi parolla dəyişdirilir; `root` kilidli qalır.
+- Parolu dəyişmək: COSMIC Settings → System & accounts → Users → Live User →
+  **Change password** (cari `live` parolu ilə polkit autentifikasiyası).
 
 ## Səs (audio)
 
@@ -90,7 +89,7 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
 
 ## Real kompüter: GPU drayverləri, firmware və kernel modulları
 
-- Kernel `7.3.10-system786` əvvəlki kimi x86_64 üçün mənbədən qurulur, lakin
+- Kernel `7.4.0-system786` əvvəlki kimi x86_64 üçün mənbədən qurulur, lakin
   indi GPU/WiFi/Bluetooth/səs drayverləri **yüklənə bilən modul (`=m`)** kimi
   yığılır: `amdgpu` (AMD GCN/RDNA, SI/CIK, Display Core, `amdkfd`),
   `radeon`, `nouveau` (NVIDIA Turing/Ampere/Ada GSP daxil), Intel `i915` və
@@ -102,18 +101,30 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
   hər cihazda aça bilsin.
 - `make kernel` həm `bzImage`, həm `modules` qurur, sonra
   `INSTALL_MOD_STRIP=1 modules_install` ilə modulları
-  `build/kernel-modules/lib/modules/7.3.10-system786/`-ə yazır.
+  `build/kernel-modules/lib/modules/7.4.0-system786/`-ə yazır.
 - `make rootfs` `build/kernel-modules`-i `rootfs/full/lib/modules/`-ə köçürür
-  (`depmod` `modules.dep` faylı ilə), `/boot/config-7.3.10-system786` və
-  `/boot/System.map-7.3.10-system786` fayllarını da yazır; sistem
+  (`depmod` `modules.dep` faylı ilə), `/boot/config-7.4.0-system786`,
+  `/boot/System.map-7.4.0-system786` fayllarını da yazır. DKMS/out-of-tree
+  modullar üçün `/usr/src/linux-headers-7.4.0-system786` hazırlanır və
+  `/lib/modules/7.4.0-system786/{build,source}` ona symlink edilir; sistem
   `switch_root`-dan sonra udev modulları rootfs-dəki `/lib/firmware` ilə
   yükləyir.
-- Firmware: Rootfs-də Pop!_OS `linux-firmware` ağacı (AMD `amdgpu`, NVIDIA
-  `nvidia/<chip>` GSP/ACR/GR blokları, Intel, WiFi, Bluetooth),
-  multiverse-dən kiçik `nouveau-firmware` (köhnə NVIDIA `nv40`–`nvac`) və
-  WiFi ölkə limitləri üçün `wireless-regdb` (`regulatory.db`) var.
+- Firmware: `scripts/mk-rootfs.sh` ayrıca firmware blokunda `linux-firmware`
+  (Pop!_OS `release` repo, AMD `amdgpu`, NVIDIA `nvidia/<chip>` GSP/ACR/GR
+  blokları, Intel, WiFi, Bluetooth), `wireless-regdb` (`regulatory.db`) və
+  multiverse-dən `nouveau-firmware` (köhnə NVIDIA `nv40`–`nvac`) paketlərini
+  `dpkg-query` ilə yoxlayıb çatışmayanları apt ilə quraşdırır. Əl ilə kopyalanmış
+  `/lib/firmware` faylları qeydiyyatsız qaldığı üçün `unattended-upgrades`
+  tərəfindən yenilənmir; buna görə paket statusu və əsas fayllar
+  (`ctefx.bin`, `amdgpu/`, `regulatory.db`) ayrıca təsdiqlənir.
   Xüsusi NVIDIA proprietary drayveri qurulmur; açıq mənbə `nouveau`+NVK
   istifadə olunur. UEFI-də **Secure Boot söndürülməlidir** (imzasız modullar).
+- Kernel yamaları: `kernel/patches/0001-ca0132-optional-alternate-firmware.patch`
+  (`scripts/kernel-patch.sh` hər `make kernel`-dən əvvəl idempotent tətbiq edir)
+  `ca0132` səs kodekinin `ctefx-desktop.bin`/`ctefx-r3di.bin` alternativlərini
+  yalnız `firmware_request_nowarn()` ilə istəyir və `MODULE_FIRMWARE()`
+  siyahısında təkcə `ctefx.bin` saxlayır; beləliklə `initramfs-tools` yalançı
+  "Possible missing firmware" xəbərdarlığı vermir.
 - Kernel-də USB veb-kameralar üçün `MEDIA_SUPPORT=m`, `VIDEO_DEV=m`,
   `MEDIA_USB_SUPPORT=y`, `MEDIA_CAMERA_SUPPORT=y`, `USB_VIDEO_CLASS=m`
   (UVC) və `USB_VIDEO_CLASS_INPUT_EVDEV=y` aktivdir.
@@ -134,12 +145,17 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
   (FF/LED), `HID_SONY`, `HID_STEAM`, `HID_NINTENDO`, `HID_MICROSOFT`,
   `HID_LOGITECH*`, `UHID`, `INPUT_FF_MEMLESS`, `LEDS_CLASS_MULTICOLOR`.
 - `CONFIG_USER_NS=y` və `FUSE_FS=y` aktivdir (Steam bubblewrap/AppImage).
-- Yeniləmə markerləri: `/etc/system786-gaming-stack` və
-  `/etc/system786-camera-stack`. Köhnə rootfs-də `make rootfs` yalnız əskik
-  bloku işlədir. Bütün chroot apt/dpkg çağırışları zamanı `chown-shim.so`
+- Yeniləmə markerləri: `/etc/system786-gaming-stack`,
+  `/etc/system786-camera-stack`, `/etc/system786-installer-stack` və
+  `/etc/system786-system-stack`. Köhnə rootfs-də `make rootfs` yalnız əskik
+  bloku işləyir. `/etc/system786-system-stack` mövcud olsa da `20auto-upgrades`,
+  `52system786-unattended-upgrades`, Flathub remote və systemd symlink-ləri hər
+  dəfə təzələnir. Bütün chroot apt/dpkg çağırışları zamanı `chown-shim.so`
   `/etc/ld.so.preload` vasitəsilə aktiv saxlanılır (əks halda `dbus` kimi
-  paketlərin `root:messagebus`/`root:adm` chown-u `EINVAL` verir) və sonda
-  silinir.
+  paketlərin `root:messagebus`/`root:adm` chown-u `EINVAL` verir), həmçinin
+  `chroot_cmd` hər çağırışda xüsusi user+mount+PID namespace-də `/proc`
+  mount edir (`openjdk-21-jre-headless` postinst-i mounted `/proc` tələb edir);
+  shim sonda silinir.
 
 ## SSD-yə quraşdırma (live USB olmadan boot)
 
@@ -152,12 +168,16 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
   qadağandır), bağlı bölmələri unmount edir, `wipefs`/`sgdisk` ilə GPT yazır:
   1. 1 MiB BIOS boot (`ef02`) — legacy BIOS GRUB üçün;
   2. 512 MiB EFI System (`ef00`, FAT32) — UEFI GRUB + fallback üçün;
-  3. qalan hissə ext4 (`system786`) — root fayl sistemi.
+  3. qalan hissə ext4 (`system786`) — root fayl sistemi (içində `/swapfile`).
+  `--encrypt` ilə əlavə 1 GiB `ext4 /boot` (3) və LUKS2 konteyner (4) yaranır;
+  `/swapfile` LUKS daxilində şifrəli qalır.
 - `unsquashfs` ilə `rootfs.squashfs` birbaşa hədəfə açılır (installed
   sistemdən işlədildikdə isə cari root `rsync` ilə köçürülür), `/home/live`
-  yenidən uid/gid 1000 olur, `/etc/fstab` UUID-lərlə yazılır,
-  `/boot/vmlinuz-7.3.10-system786` kopyalanır, `update-initramfs -c -k ...`
-  ilə initramfs yaradılır və `grub-mkconfig` konfiqurasiya hazırlayır.
+  yenidən uid/gid 1000 olur, `live` üçün yeni/təsadüfi parol təyin edilir,
+  `root` kilidlənir, 2–4 GiB `/swapfile` yaradılır, `/etc/fstab` (və LUKS-də
+  `/etc/crypttab`) UUID-lərlə yazılır, `/boot/vmlinuz-7.4.0-system786`
+  kopyalanır, `update-initramfs -c -k ...` ilə initramfs yaradılır və
+  `grub-mkconfig` konfiqurasiya hazırlayır.
 - Bootloader: `grub-install --target=i386-pc` (BIOS) və
   `--target=x86_64-efi` (UEFI, NVRAM varsa `efibootmgr` qeydi + hər halda
   `--removable` ilə `EFI/BOOT/BOOTX64.EFI`). UEFI-də Secure Boot söndürülməli,
@@ -172,9 +192,27 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
   verir (quraşdırma və `--reboot`).
 - Lazımi rootfs paketləri: `initramfs-tools`, `busybox-initramfs`,
   `grub-common`, `grub2-common`, `grub-pc-bin`, `grub-efi-amd64-bin`,
-  `gdisk`, `parted`, `dosfstools`, `rsync`, `efibootmgr`, `squashfs-tools`.
-  Marker: `/etc/system786-installer-stack`; köhnə rootfs-də `make rootfs`
-  yalnız əskik paketləri və skriptləri əlavə edir.
+  `gdisk`, `parted`, `dosfstools`, `rsync`, `efibootmgr`, `squashfs-tools`,
+  `cryptsetup`, `cryptsetup-initramfs`. Marker:
+  `/etc/system786-installer-stack`; köhnə rootfs-də `make rootfs` yalnız
+  əskik paketləri və skriptləri əlavə edir.
+
+## Təhlükəsizlik, xidmətlər və `.sh` qaydası
+
+- `unattended-upgrades` + `/etc/apt/apt.conf.d/20auto-upgrades` aktivdir;
+  Pop!_OS COSMIC/kernel/firmware yeniləmələri üçün
+  `/etc/apt/apt.conf.d/52system786-unattended-upgrades` faylında
+  `pop-os-release:noble` mənbəyi `Allowed-Origins`-ə əlavə olunur.
+  `apt-daily.timer`, `apt-daily-upgrade.timer` və `fwupd-refresh.timer`
+  aktivləşdirilir; `tlp.service`, `thermald.service`, `cups.service` və
+  `fwupd.service` `multi-user.target.wants`-ə symlink olunur.
+  `flatpak` quraşdırılır və `flathub` system remote əlavə olunur (COSMIC Store),
+  CUPS/çap (`cups`, `cups-pk-helper`, `printer-driver-all`), `tlp`, `thermald`,
+  `fwupd`, `dkms`, `build-essential`, `libelf1t64` (objtool üçün) və
+  `cryptsetup-initramfs` quraşdırılır (`/etc/system786-system-stack` markeri).
+- Bütün layihə `.sh` fayllarında `chmod +x` / `chmod -x` əmri qadağandır.
+  `make check-scripts` bunu yoxlayır; icra biti `install -m 0755` və ya
+  `chmod 0755` ilə verilir.
 
 ## Kamera və QR kod oxuyucu
 
@@ -198,12 +236,14 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
   `dm-*`) yoxlayır və içində `/system786/rootfs.squashfs` olan ISO9660 media-nı
   tapana qədər qısa fasilələrlə gözləyir. Bu, CD/DVD, Ventoy və `dd` ilə
   yazılmış USB/disk boot-u əhatə edir.
-- Persistence: əgər `findfs LABEL=system786-persist` ilə ext4 bölmə tapılarsa,
-  `/persist`-ə mount edilib overlay-in `upperdir`/`workdir`-i kimi istifadə
-  olunur; `Steam` oyunları, Wine/Lutris prefix-ləri və parametrlər rebootdan
-  sonra qalır. Bölmə yoxdursa 3 GB tmpfs overlay işləyir (dəyişikliklər
-  itir). Persistence bölməsi yaratmaq:
-  `sudo mkfs.ext4 -L system786-persist /dev/sdXn`.
+- Persistence: kernel əmr sətrində `system786_persist=LABEL` (default
+  `sys786-persist`, `/proc/cmdline`-dən oxunur) verilmiş etiketli ext4 bölmə
+  `findfs` ilə tapılarsa, `/persist`-ə mount edilib overlay-in
+  `upperdir`/`workdir`-i kimi istifadə olunur; mount-dan əvvəl köhnə
+  `/persist/work` təmizlənir. `Steam` oyunları, Wine/Lutris prefix-ləri və
+  parametrlər rebootdan sonra qalır. Bölmə yoxdursa 50% RAM tmpfs overlay
+  işləyir (dəyişikliklər itir). Persistence bölməsi yaratmaq:
+  `sudo mkfs.ext4 -L sys786-persist /dev/sdXn`.
 - `scripts/mk-disk.sh` default disk ölçüsü 20G-dir (`SIZE=32G make disk` ilə
   böyütmək olar). `scripts/mk-iso.sh` isolinux konfiqində `PROMPT 0` ilə
   BIOS-da avtomatik boot edir; UEFI GRUB da menyusuz boot edir.
