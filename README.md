@@ -28,6 +28,25 @@ Ubuntu noble userland + **COSMIC** masaüstü (Wayland) + **Firefox AppImage** (
   `mesa-va-drivers`, Intel VA sürücüləri, `vainfo`), GStreamer libav/VA-API —
   Firefox və COSMIC Player-də video sürətləndirməsi
 - **Masaüstü:** COSMIC 1.12 (Wayland, `cosmic-comp`), COSMIC Term/Edit/Files/Store/Player/Viewer/Monitor/Reader, `cosmic-greeter` giriş ekranı, Firefox AppImage, isokotrakk2 mətn redaktoru, system786 wallpaper
+- **Sol dok (Ubuntu üslubu):** Tətbiqlər ekranın solunda üzən şaquli dokda
+  (`system786-dock`, GTK3 + Wayland layer-shell) yerləşir; tətbiqləri siçanla
+  sürüşdürüb sırasını dəyişmək olar (sıra `~/.config/system786/dock.conf`-da
+  saxlanır). Hər tətbiqin yanındakı kiçik top vəziyyəti göstərir: **yaşıl** —
+  açıq/işləyir, **boz** — bağlıdır, **qırmızı** — donub/cavab vermir
+  (`SIGSTOP`/`T`/`t`/`D`). Sağ klik → **Dok-dan çıxar**. Köhnə COSMIC alt
+  dok paneli deaktiv edilib ki, iki dok yanaşı görünməsin
+- **Qlobal qısa yollar (limitsiz):** **system786 Qısa Yollar** tətbiqi
+  (`/usr/local/bin/system786-shortcuts`, tətbiq menyusunda *Settings*
+  kateqoriyasında) ilə istənilən sayda qısa yol əlavə/redaktə/silmək və
+  sınamaq olar. Format: `ctrl, i, o = apt%firefox`,
+  `ctrl, i, o = flatpak%firefox`, `ctrl, i, o = ~/yol/firefox.AppImage`.
+  `apt%tətbiq` `.desktop`/PATH-dən, `flatpak%tətbiq` Flatpak export
+  `.desktop`-larından tapılır, tam yol/AppImage isə birbaşa işə salınır.
+  Konfiqurasiya `~/.config/system786/shortcuts.conf` faylında saxlanır
+  (sistem default-u `/etc/system786/shortcuts.conf`); fon xidməti
+  `system786-shortcuts-daemon` `/dev/input/event*`-i oxuyub çoxdüyməli
+  kombinasiyaları (`ctrl+i+o` kimi) işə salır və fayl dəyişəndə avtomatik
+  yenilənir. `live` istifadəçisi `input` qrupundadır
 - **Səs:** PipeWire + WirePlumber + `pipewire-pulse` (ALSA sink/source), həm `live`, həm də `root` sessiyasında işləyir
 - **İstifadəçilər:** `live` (UID 1000, admin/`sudo`; live ISO-da parol `live`,
   quraşdırılmış sistemdə quraşdırıcı yeni/təsadüfi parol təyin edir) və
@@ -41,7 +60,8 @@ Ubuntu noble userland + **COSMIC** masaüstü (Wayland) + **Firefox AppImage** (
 - **Ofis:** LibreOffice (Writer, Calc, Impress)
 - **Digər:** 7zip, LUKS (`cryptsetup` + `cryptsetup-initramfs` + `/opt/system786/luks/luks-helper.sh`), Ventoy media dəstəyi, cargoz GUI (`/usr/local/bin/cargoz`)
 - **Təhlükəsizlik/yeniləmə:** kök hesab kilidli, `ttyS0`-də root autologin yoxdur,
-  `unattended-upgrades` aktiv, `flatpak` + Flathub remote (COSMIC Store işlək),
+  `unattended-upgrades` aktiv, `flatpak` + `cosmic-store` + Flathub remote
+  (`flatpak` CLI, system helper, portal və remote ayrıca yoxlanılır),
   CUPS/çap, `tlp`/`thermald`, custom kernel üçün `/usr/src/linux-headers-*` + DKMS
 - **Terminal monitoru:** `system786-monitor` — təmiz Python/curses ilə CPU
   (nüvə üzrə), RAM/swap, disk, şəbəkə və ən aktiv prosesləri göstərən TUI
@@ -91,6 +111,39 @@ Ubuntu noble userland + **COSMIC** masaüstü (Wayland) + **Firefox AppImage** (
   **COSMIC Settings → System & accounts → Users → Live User → Change password**.
 
 ![COSMIC Settings Users](docs/cosmic-users-in-vm.png)
+
+## Sol dok və qısa yollar
+
+- **Sol dok:** `system786-dock` COSMIC sessiyası ilə avtomatik başlayır
+  (`/etc/xdg/autostart/system786-dock.desktop`). Ekranın sol kənarında
+  layer-shell səthi kimi 80 px-lik eksklüziv zona tutur. Default tətbiqlər
+  `/etc/system786/dock.conf`-dadır: Firefox, Files, Terminal, Text Editor,
+  Store, Settings və **system786 Qısa Yollar** (`apt%system786-shortcuts`).
+  Siçanla yuxarı/aşağı sürüşdürdükdə sıra dərhal `~/.config/system786/dock.conf`
+  faylına yazılır. Top rəngləri: yaşıl = ən azı bir proses işləyir, boz =
+  proses yoxdur, qırmızı = proses donub (`T`/`t`) və ya yalnız bloklanmış
+  (`D`) proseslər var; zombie/çıxmış proseslər bağlı sayılır. Tətbiqə sol
+  klik onu işə salır.
+- **Qısa yollar tənzimləməsi:** tətbiq menyusunda **system786 Qısa Yollar**
+  və ya terminalda `system786-shortcuts` işə salın. Pəncərədə mövcud qısa
+  yolların siyahısı, hər biri üçün **İşə sal / Redaktə / Sil**, aşağıda isə
+  **Düymələr** (`ctrl, i, o`) və **Hədəf** (`apt%firefox`) sahələri var.
+  `Ctrl+S` və ya **Yadda saxla** dəyişiklikləri yazır. Fayl əl ilə də
+  redaktə oluna bilər — daemon `0.5` saniyə ərzində dəyişikliyi görüb
+  yenidən yükləyir. Sintaksis nümunələri:
+  ```text
+  ctrl, i, o = apt%firefox
+  ctrl, i, o = flatpak%firefox
+  alt, f1 = ~/yol/firefox.AppImage
+  super, f = apt%cosmic-files
+  ```
+  Faylda boş sətirlər və `#` şərhləri nəzərə alınmır; eyni kombinasiya iki
+  dəfə yazılsa, ikinci sətir xəta kimi göstərilir. Daemon `live` istifadəçisi
+  `input` qrupunda olduğu üçün klaviatura hadisələrini oxuya bilir; icazə
+  yoxdursa `system786-shortcuts-daemon` jurnalına xəbərdarlıq yazır.
+- **Paketlər:** `gir1.2-gtk-3.0`, `gir1.2-gtklayershell-0.1`,
+  `libgtk-layer-shell0`, `python3-gi`, `python3-gi-cairo`,
+  `gir1.2-gdkpixbuf-2.0` (`/etc/system786-dock-stack` markeri ilə).
 
 ## Real kompüterdə boot, GPU və oyunlar
 

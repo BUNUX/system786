@@ -146,11 +146,11 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
   `HID_LOGITECH*`, `UHID`, `INPUT_FF_MEMLESS`, `LEDS_CLASS_MULTICOLOR`.
 - `CONFIG_USER_NS=y` və `FUSE_FS=y` aktivdir (Steam bubblewrap/AppImage).
 - Yeniləmə markerləri: `/etc/system786-gaming-stack`,
-  `/etc/system786-camera-stack`, `/etc/system786-installer-stack` və
+  `/etc/system786-camera-stack`, `/etc/system786-dock-stack`,
+  `/etc/system786-installer-stack`, `/etc/system786-flatpak-stack` və
   `/etc/system786-system-stack`. Köhnə rootfs-də `make rootfs` yalnız əskik
   bloku işləyir. `/etc/system786-system-stack` mövcud olsa da `20auto-upgrades`,
-  `52system786-unattended-upgrades`, Flathub remote və systemd symlink-ləri hər
-  dəfə təzələnir. Bütün chroot apt/dpkg çağırışları zamanı `chown-shim.so`
+  `52system786-unattended-upgrades` və systemd symlink-ləri hər dəfə təzələnir. Bütün chroot apt/dpkg çağırışları zamanı `chown-shim.so`
   `/etc/ld.so.preload` vasitəsilə aktiv saxlanılır (əks halda `dbus` kimi
   paketlərin `root:messagebus`/`root:adm` chown-u `EINVAL` verir), həmçinin
   `chroot_cmd` hər çağırışda xüsusi user+mount+PID namespace-də `/proc`
@@ -197,6 +197,48 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
   `/etc/system786-installer-stack`; köhnə rootfs-də `make rootfs` yalnız
   əskik paketləri və skriptləri əlavə edir.
 
+## Sol dok və limitsiz qısa yollar (v4.0)
+
+- Stack markeri `/etc/system786-dock-stack`; çatışmayanda `mk-rootfs.sh`
+  chroot daxilində `gir1.2-gtk-3.0`, `gir1.2-gtklayershell-0.1`,
+  `libgtk-layer-shell0`, `libgtk-3-0t64`, `gir1.2-gdkpixbuf-2.0`,
+  `python3-gi`, `python3-gi-cairo` paketlərini quraşdırır.
+- Fayllar:
+  - `scripts/system786_common.py` → `/usr/local/lib/system786/` (parser,
+    `.desktop`/Flatpak/AppImage resolver, proses vəziyyəti, shortcut engine);
+  - `scripts/system786-dock.py` → `/usr/local/bin/system786-dock` (GTK3 +
+    `GtkLayerShell`, sol kənar, sürüşdürmə ilə sıra, yaşıl/boz/qırmızı top);
+  - `scripts/system786-shortcuts.py` → `/usr/local/bin/system786-shortcuts`
+    (GTK3 tənzimləmə pəncərəsi, limitsiz siyahı, `--list` CLI);
+  - `scripts/system786-shortcuts-daemon.py` →
+    `/usr/local/bin/system786-shortcuts-daemon` (`/dev/input/event*`
+    passiv oxuyucu, çoxdüyməli kombinasiyalar, config auto-reload).
+- Konfiqurasiya: sistem default-ları `/etc/system786/dock.conf` və
+  `/etc/system786/shortcuts.conf`; istifadəçi faylları
+  `~/.config/system786/dock.conf` və `~/.config/system786/shortcuts.conf`.
+  İstifadəçi faylı yoxdursa sistem default-u oxunur.
+- Format: `ctrl, i, o = apt%firefox`; dəstəklənən hədəflər `apt%tətbiq`,
+  `flatpak%tətbiq`, `~/yol/fayl.AppImage` (və ya mütləq yol). Faylda
+  limitsiz sətir ola bilər; təkrar kombinasiya xəta kimi bildirilir.
+- Autostart: `/etc/xdg/autostart/system786-dock.desktop` və
+  `/etc/xdg/autostart/system786-shortcuts.desktop`; tənzimləmə entry-si
+  `/usr/share/applications/system786-shortcuts.desktop`
+  (`Categories=Settings;Utility;`, `system786 Qısa Yollar`).
+- `dock` üçün `~/.config/cosmic/com.system76.CosmicPanel/v1/entries` faylı
+  `["Panel"]` yazılır (`root` və `live`) ki, COSMIC-in standart alt `Dock`
+  paneli ilə ikiqat dok yaranmasın.
+- Proses vəziyyəti: `T`/`t` (stop/trace) və ya yalnız `D` (kernel blok)
+  qırmızı, ən azı bir işləyən proses yaşıl, proses yoxdursa boz. Zombie
+  (`Z`/`X`) bağlı sayılır; dock launcher uşaqlarını `waitpid(WNOHANG)` ilə,
+  tənzimləmə pəncərəsi və daemon isə hər uşaq üçün qısa `wait` thread-i ilə
+  yığır. Proses uyğunluğu yalnız `comm`/`argv[0]` (və script interpreter
+  halında script yolu) ilə aparılır ki, başqa prosesin əmr sətrində tətbiq
+  adının sadəcə qeyd olunması saxta yaşıl/qırmızı status yaratmasın.
+- Qısa yol daemon-u `live` istifadəçisinin `input` qrupunda olmasından
+  istifadə edir (`usermod -aG ...,input live` artıq mövcuddur). AppImage
+  hədəfi işə salınmazdan əvvəl icra biti yoxdursa `chmod` ilə `+x` edilir
+  (Python daxilində; `.sh` qaydasına aid deyil).
+
 ## Təhlükəsizlik, xidmətlər və `.sh` qaydası
 
 - `unattended-upgrades` + `/etc/apt/apt.conf.d/20auto-upgrades` aktivdir;
@@ -206,10 +248,15 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
   `apt-daily.timer`, `apt-daily-upgrade.timer` və `fwupd-refresh.timer`
   aktivləşdirilir; `tlp.service`, `thermald.service`, `cups.service` və
   `fwupd.service` `multi-user.target.wants`-ə symlink olunur.
-  `flatpak` quraşdırılır və `flathub` system remote əlavə olunur (COSMIC Store),
-  CUPS/çap (`cups`, `cups-pk-helper`, `printer-driver-all`), `tlp`, `thermald`,
-  `fwupd`, `dkms`, `build-essential`, `libelf1t64` (objtool üçün) və
-  `cryptsetup-initramfs` quraşdırılır (`/etc/system786-system-stack` markeri).
+  Flatpak/COSMIC Store bloku ayrıca `/etc/system786-flatpak-stack` markeri ilə
+  `flatpak`, `cosmic-store`, `appstream-data-pop`, `xdg-desktop-portal` və
+  `xdg-desktop-portal-cosmic` paketlərini quraşdırır, `flathub` system
+  remote-unu `flatpak` paketinin yanında gələn yerli
+  `flathub.flatpakrepo` ilə qurur (şəbəkə olmadıqda belə), `/etc/flatpak/remotes.d/`
+  faylını yerləşdirir və remote-un mövcudluğunu yoxlayır. CUPS/çap (`cups`,
+  `cups-pk-helper`, `printer-driver-all`), `tlp`, `thermald`, `fwupd`, `dkms`,
+  `build-essential`, `libelf1t64` (objtool üçün) və `cryptsetup-initramfs`
+  isə `/etc/system786-system-stack` markeri ilə quraşdırılır.
 - Bütün layihə `.sh` fayllarında `chmod +x` / `chmod -x` əmri qadağandır.
   `make check-scripts` bunu yoxlayır; icra biti `install -m 0755` və ya
   `chmod 0755` ilə verilir.

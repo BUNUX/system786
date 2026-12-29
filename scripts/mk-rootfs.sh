@@ -150,6 +150,23 @@ if [ ! -f "$TARGET/etc/system786-camera-stack" ]; then
   touch "$TARGET/etc/system786-camera-stack"
 fi
 
+# --- left dock + global shortcuts UI stack --------------------------------
+# GTK3 + Wayland layer-shell for the Ubuntu-style left dock and the
+# system786 shortcut settings window (unlimited shortcuts).
+if [ ! -f "$TARGET/etc/system786-dock-stack" ]; then
+  cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
+  chroot_cmd /bin/bash -c '
+    set -e
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -o APT::Sandbox::User=root update
+    apt-get -o APT::Sandbox::User=root -y --no-install-recommends install \
+      gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 libgtk-layer-shell0 \
+      libgtk-3-0t64 gir1.2-gdkpixbuf-2.0 python3-gi python3-gi-cairo
+    apt-get -o APT::Sandbox::User=root clean
+  '
+  touch "$TARGET/etc/system786-dock-stack"
+fi
+
 # --- disk installer stack (format SSD/HDD, install system786, GRUB) --------
 if [ ! -f "$TARGET/etc/system786-installer-stack" ]; then
   cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
@@ -199,7 +216,40 @@ if [ ! -f "$TARGET/lib/firmware/ctefx.bin" ] || \
   exit 1
 fi
 
-# --- maintenance, Flatpak/COSMIC Store, DKMS, printing, power management ---
+# --- Flatpak + COSMIC Store ------------------------------------------------
+# cosmic-store links libflatpak, but app installation needs the Flatpak CLI,
+# system helper, portals and a configured Flathub remote. Use a dedicated
+# marker so existing rootfs trees pick this up even if their system-stack
+# marker already exists. The Flathub .flatpakrepo shipped with the flatpak
+# package is used locally when present, so the remote is configured even if
+# flathub.org is unreachable while building.
+if [ ! -f "$TARGET/etc/system786-flatpak-stack" ]; then
+  cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
+  chroot_cmd /bin/bash -c '
+    set -e
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -o APT::Sandbox::User=root update
+    apt-get -o APT::Sandbox::User=root -y --no-install-recommends install \
+      flatpak cosmic-store appstream-data-pop \
+      xdg-desktop-portal xdg-desktop-portal-cosmic ca-certificates \
+      bubblewrap dbus polkitd p11-kit \
+      desktop-file-utils hicolor-icon-theme gtk-update-icon-cache \
+      shared-mime-info libpam-systemd
+    apt-get -o APT::Sandbox::User=root clean
+    repo=/usr/share/doc/flatpak/examples/flathub.flatpakrepo
+    if [ -f "$repo" ]; then
+      install -Dm0644 "$repo" /etc/flatpak/remotes.d/flathub.flatpakrepo
+      flatpak remote-add --if-not-exists --system flathub "$repo"
+    else
+      flatpak remote-add --if-not-exists --system flathub \
+        https://flathub.org/repo/flathub.flatpakrepo
+    fi
+    flatpak remotes --system --columns=name | grep -qx flathub
+  '
+  touch "$TARGET/etc/system786-flatpak-stack"
+fi
+
+# --- maintenance, DKMS, printing, power management -------------------------
 if [ ! -f "$TARGET/etc/system786-system-stack" ]; then
   cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
   chroot_cmd /bin/bash -c '
@@ -207,14 +257,11 @@ if [ ! -f "$TARGET/etc/system786-system-stack" ]; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get -o APT::Sandbox::User=root update
     apt-get -o APT::Sandbox::User=root -y --no-install-recommends install \
-      flatpak dkms build-essential libelf1t64 \
+      dkms build-essential libelf1t64 \
       unattended-upgrades cups cups-pk-helper printer-driver-all \
       tlp thermald fwupd cryptsetup cryptsetup-initramfs
     apt-get -o APT::Sandbox::User=root clean
   '
-  chroot_cmd flatpak remote-add --if-not-exists --system \
-    flathub https://flathub.org/repo/flathub.flatpakrepo || \
-    echo "XƏBƏRDARLIQ: Flathub remote əlavə edilə bilmədi" >&2
   touch "$TARGET/etc/system786-system-stack"
 fi
 mkdir -p "$TARGET/etc/apt/apt.conf.d"
@@ -409,6 +456,11 @@ EOF
 done
 for homedir in "$TARGET/root" "$TARGET/home/live"; do
   printf 'true' > "$homedir/.config/cosmic/com.system76.CosmicBackground/v1/same-on-all"
+  # The new left-side system786 dock replaces COSMIC's stock bottom Dock panel
+  # so there are no duplicate docks. Keep the top COSMIC Panel.
+  mkdir -p "$homedir/.config/cosmic/com.system76.CosmicPanel/v1"
+  printf '["Panel"]\n' \
+    > "$homedir/.config/cosmic/com.system76.CosmicPanel/v1/entries"
 done
 
 # Drop leftovers from the previous XFCE setup.
@@ -442,6 +494,8 @@ mkdir -p "$TARGET/opt/firefox"
 cp "$S360/appimage/Firefox.AppImage" "$TARGET/opt/firefox/Firefox.AppImage"
 cp "$S360/appimage/MPL-2.0.txt"      "$TARGET/opt/firefox/MPL-2.0.txt"
 chmod 0755 "$TARGET/opt/firefox/Firefox.AppImage"
+install -Dm0644 "$S360/appimage/Firefox.AppDir/firefox.png" \
+  "$TARGET/usr/share/icons/hicolor/128x128/apps/firefox.png"
 
 # --- isokotrakk2 text editor AppImage --------------------------------------
 install -Dm0755 "$S360/appimage/isokotrakk2.appimage" \
@@ -543,6 +597,77 @@ Exec=/usr/local/bin/system786-installer-autostart
 Terminal=false
 NoDisplay=true
 EOF
+# --- system786 left dock + unlimited global shortcuts ----------------------
+# Shared parser/process helpers live in /usr/local/lib/system786; the user
+# commands are installed in /usr/local/bin.  Both scripts are regular Python
+# files (no shell chmod +x rule involved).
+install -d "$TARGET/usr/local/lib/system786"
+install -m 0644 "$S360/scripts/system786_common.py" \
+  "$TARGET/usr/local/lib/system786/system786_common.py"
+install -m 0755 "$S360/scripts/system786-dock.py" \
+  "$TARGET/usr/local/bin/system786-dock"
+install -m 0755 "$S360/scripts/system786-shortcuts-daemon.py" \
+  "$TARGET/usr/local/bin/system786-shortcuts-daemon"
+install -m 0755 "$S360/scripts/system786-shortcuts.py" \
+  "$TARGET/usr/local/bin/system786-shortcuts"
+
+install -d "$TARGET/etc/system786"
+cat > "$TARGET/etc/system786/dock.conf" <<'EOF'
+# system786 dock: bir sətirdə bir tətbiq (sürüşdürmə sırası burada saxlanılır)
+apt%firefox
+apt%cosmic-files
+apt%cosmic-term
+apt%cosmic-edit
+apt%cosmic-store
+apt%cosmic-settings
+apt%system786-shortcuts
+EOF
+cat > "$TARGET/etc/system786/shortcuts.conf" <<'EOF'
+# system786 qlobal qısa yolları (limitsiz sayda sətir əlavə etmək olar)
+# Format: düymələr = hədəf
+# Nümunələr:
+# ctrl, i, o = apt%firefox
+# ctrl, i, o = flatpak%firefox
+# ctrl, i, o = ~/yol/firefox.AppImage
+EOF
+
+cat > "$TARGET/usr/share/applications/system786-shortcuts.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=system786 Qısa Yollar
+Name[en]=system786 Shortcuts
+Comment=Configure unlimited global keyboard shortcuts
+Comment[az]=Limitsiz qlobal klaviatura qısa yollarını tənzimləyin
+Exec=/usr/local/bin/system786-shortcuts
+Icon=preferences-desktop-keyboard-shortcuts
+Terminal=false
+StartupNotify=true
+Categories=Settings;Utility;
+Keywords=shortcut;shortcuts;keyboard;hotkey;qısa;yol;klaviatura;system786;
+EOF
+
+install -d "$TARGET/etc/xdg/autostart"
+cat > "$TARGET/etc/xdg/autostart/system786-dock.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=system786 Dock
+Comment=Left-side dock with running/frozen status indicators
+Exec=/usr/local/bin/system786-dock
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+EOF
+cat > "$TARGET/etc/xdg/autostart/system786-shortcuts.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=system786 Shortcut Daemon
+Comment=Global shortcut listener for system786 shortcuts.conf
+Exec=/usr/local/bin/system786-shortcuts-daemon
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+EOF
+
 # Allow the live user to start the installer (and its reboot helper) without
 # a password prompt; only this fixed helper is allowed.
 mkdir -p "$TARGET/etc/sudoers.d"
