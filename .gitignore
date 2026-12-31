@@ -3,6 +3,7 @@ build/
 
 # Generated userland (Ubuntu noble rootfs, ~4 GB)
 rootfs/full/
+rootfs/ter/
 
 # Upstream Linux source tree (~3 GB)
 kernel/src/

@@ -1,0 +1,24 @@
+#!/bin/sh
+# Keep the single COSMIC Terminal surface alive in system786 ter.
+# If cosmic-term exits, is closed via a shortcut, or is killed, restart it.
+# cosmic-comp kiosk mode turns this into the one persistent shell surface.
+set -u
+
+TERM_BIN=/usr/bin/cosmic-term
+
+while :; do
+    "$TERM_BIN" --no-daemon "$@" &
+    term_pid=$!
+
+    # The first frame of a newly tiled cosmic-term window may otherwise wait
+    # for an input event before cosmic-comp presents it (especially after a
+    # respawn).  A harmless Shift tap wakes the terminal without inserting
+    # text or changing shell state.
+    sleep 1
+    if command -v wtype >/dev/null 2>&1; then
+        wtype -k Shift_L >/dev/null 2>&1 || true
+    fi
+
+    wait "$term_pid" || true
+    sleep 0.25
+done

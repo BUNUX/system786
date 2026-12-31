@@ -9,7 +9,7 @@ BUILD := $(S360)/build
 KSRC  := $(S360)/kernel/src
 KOUT  := $(KSRC)/arch/x86/boot/bzImage
 
-.PHONY: all check-scripts kernel initramfs appimage rootfs iso iso-split iso-join disk run run-min clean distclean
+.PHONY: all check-scripts kernel initramfs appimage rootfs rootfs-ter iso iso-ter iso-split iso-join disk run run-min clean distclean
 
 all: check-scripts kernel initramfs appimage
 
@@ -17,6 +17,7 @@ all: check-scripts kernel initramfs appimage
 check-scripts:
 	@mapfile -t files < <(find "$(S360)" -type f -name '*.sh' \
 		-not -path '*/kernel/src/*' -not -path '*/rootfs/full/*' \
+		-not -path '*/rootfs/ter/*' \
 		-not -path '*/build/*' -not -path '*/toolchain/*' \
 		-not -path '*/appimage/*' -not -path '*/microbe_evo/*' \
 		-not -path '*/.git/*'); \
@@ -47,22 +48,32 @@ appimage:
 
 ## Ubuntu noble userland (unshare, sudo-suz) ----------------------------
 rootfs: check-scripts
-	$(S360)/scripts/mk-rootfs.sh
+	$(S360)/scripts/mk-rootfs.sh full
+
+## Terminal-only variant: system786 ter (separate rootfs/ter) ------------
+rootfs-ter: check-scripts
+	$(S360)/scripts/mk-rootfs.sh ter
 
 ## Bootable ISO ----------------------------------------------------------
 iso: check-scripts
-	$(S360)/scripts/mk-iso.sh
+	$(S360)/scripts/mk-iso.sh full
+
+## Terminal-only bootable ISO (system786 ter) -----------------------------
+iso-ter: check-scripts
+	$(S360)/scripts/mk-iso.sh ter
 
 ## Split the ISO for GitHub releases (2 GB per-file limit) ---------------
 ISO_BASE ?= system786-v0.40.0
+ISO_FILE ?= system786.iso
+ISO_NAME ?= $(ISO_FILE)
 iso-split:
 	cd $(BUILD) && rm -f $(ISO_BASE).z* $(ISO_BASE).zip $(ISO_BASE)-full.zip && \
-	zip -s 1900m $(ISO_BASE).zip system786.iso && \
-	sha256sum system786.iso > $(ISO_BASE).sha256 && ls -lh $(ISO_BASE).z* $(ISO_BASE).zip
+		zip -s 1900m $(ISO_BASE).zip $(ISO_FILE) && \
+		sha256sum $(ISO_FILE) > $(ISO_BASE).sha256 && ls -lh $(ISO_BASE).z* $(ISO_BASE).zip
 
 ## Reassemble the ISO from the split parts -------------------------------
 iso-join:
-	$(S360)/scripts/join-iso.sh $(ISO_BASE) $(BUILD)
+	$(S360)/scripts/join-iso.sh $(ISO_BASE) $(BUILD) $(ISO_NAME)
 
 ## Bootable ext4 disk image --------------------------------------------
 disk: rootfs
@@ -79,4 +90,4 @@ clean:
 	rm -rf $(BUILD)/*
 
 distclean: clean
-	rm -rf $(S360)/rootfs/full
+	rm -rf $(S360)/rootfs/full $(S360)/rootfs/ter

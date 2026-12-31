@@ -9,7 +9,24 @@ source "$S360/scripts/kernel-env.sh"
 # Single-id user namespace: non-root groups (e.g. root:staff) are not mapped,
 # so let tar extract without trying to apply archive ownership.
 export TAR_OPTIONS="--no-same-owner"
-TARGET="$S360/rootfs/full"
+# Edition/profile: "full" (system786 vista desktop) or "ter" (terminal-only
+# system786 ter).  Each variant has its own generated rootfs tree.
+VARIANT="${1:-${VARIANT:-full}}"
+case "$VARIANT" in
+  full)
+    VARIANT_NAME="system786"
+    VARIANT_HOST="system786"
+    ;;
+  ter)
+    VARIANT_NAME="system786 ter"
+    VARIANT_HOST="system786-ter"
+    ;;
+  *)
+    echo "XƏTA: naməlum variant: $VARIANT (full|ter)" >&2
+    exit 1
+    ;;
+esac
+TARGET="$S360/rootfs/$VARIANT"
 
 # Run a command inside the target with /proc mounted in a private
 # user+mount+PID namespace.  Package postinst scripts (notably OpenJDK) check
@@ -72,6 +89,7 @@ if [ ! -x "$TARGET/usr/bin/cosmic-session" ]; then
     apt-get -o APT::Sandbox::User=root -y --no-install-recommends install \
       cosmic-session cosmic-term cosmic-edit cosmic-player cosmic-store \
       cosmic-viewer cosmic-wallpapers cosmic-monitor cosmic-reader \
+      xterm x11-utils \
       mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 \
       libgbm1 libllvm20 \
       bluez blueman network-manager network-manager-gnome wpasupplicant iw \
@@ -85,6 +103,21 @@ if [ ! -x "$TARGET/usr/bin/cosmic-session" ]; then
       chmod 0755 /var/lib/dpkg/info/network-manager-openvpn.postinst
     fi
     dpkg --configure -a
+    apt-get -o APT::Sandbox::User=root clean
+  '
+fi
+
+# --- terminal-only variant: Wayland virtual keyboard helper ---------------
+# system786 ter's supervisor uses wtype to send a harmless modifier tap after
+# cosmic-term starts, waking its event loop so the first tiled frame is
+# presented consistently after a respawn.
+if [ "$VARIANT" = "ter" ] && ! chroot_cmd dpkg-query -W -f='${Status}\n' wtype 2>/dev/null | grep -qx 'install ok installed'; then
+  cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
+  chroot_cmd /bin/bash -c '
+    set -e
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -o APT::Sandbox::User=root update
+    apt-get -o APT::Sandbox::User=root -y --no-install-recommends install wtype
     apt-get -o APT::Sandbox::User=root clean
   '
 fi
@@ -153,7 +186,7 @@ fi
 # --- left dock + global shortcuts UI stack --------------------------------
 # GTK3 + Wayland layer-shell for the Ubuntu-style left dock and the
 # system786 shortcut settings window (unlimited shortcuts).
-if [ ! -f "$TARGET/etc/system786-dock-stack" ]; then
+if [ "$VARIANT" = "full" ] && [ ! -f "$TARGET/etc/system786-dock-stack" ]; then
   cp --remove-destination /etc/resolv.conf "$TARGET/etc/resolv.conf"
   chroot_cmd /bin/bash -c '
     set -e
@@ -373,15 +406,14 @@ printf 'live:live\n' | \
 chroot_cmd /usr/sbin/usermod -L root
 
 # --- branding / identity ---------------------------------------------------
-echo system786 > "$TARGET/etc/hostname"
-cat > "$TARGET/etc/issue" <<'EOF'
-system786 \n \l
-EOF
+echo "$VARIANT_HOST" > "$TARGET/etc/hostname"
+printf '%s \\n \\l\n' "$VARIANT_NAME" > "$TARGET/etc/issue"
+printf '%s\n' "$VARIANT" > "$TARGET/etc/system786-variant"
 
 # --- hosts ------------------------------------------------------------------
-cat > "$TARGET/etc/hosts" <<'EOF'
+cat > "$TARGET/etc/hosts" <<EOF
 127.0.0.1 localhost
-127.0.1.1 system786
+127.0.1.1 $VARIANT_HOST
 ::1 localhost ip6-localhost ip6-loopback
 EOF
 
@@ -430,17 +462,18 @@ ln -sf /usr/lib/systemd/system/cosmic-greeter-daemon.service \
        "$TARGET/etc/systemd/system/multi-user.target.wants/cosmic-greeter-daemon.service"
 rm -f "$TARGET/root/.bash_profile"
 
-# system786 wallpaper for COSMIC (system default and root/live user config,
-# for base as well as the active Dark/Light background config IDs).
-cp "$S360/rootfs/system786.png" "$TARGET/usr/share/backgrounds/system786.png"
-for bgid in com.system76.CosmicBackground \
-            com.system76.CosmicBackground.Dark \
-            com.system76.CosmicBackground.Light; do
-  for cfgdir in "$TARGET/usr/share/cosmic/$bgid/v1" \
-                "$TARGET/root/.config/cosmic/$bgid/v1" \
-                "$TARGET/home/live/.config/cosmic/$bgid/v1"; do
-    mkdir -p "$cfgdir"
-    cat > "$cfgdir/all" <<'EOF'
+if [ "$VARIANT" = "full" ]; then
+  # system786 wallpaper for COSMIC (system default and root/live user config,
+  # for base as well as the active Dark/Light background config IDs).
+  cp "$S360/rootfs/system786.png" "$TARGET/usr/share/backgrounds/system786.png"
+  for bgid in com.system76.CosmicBackground \
+              com.system76.CosmicBackground.Dark \
+              com.system76.CosmicBackground.Light; do
+    for cfgdir in "$TARGET/usr/share/cosmic/$bgid/v1" \
+                  "$TARGET/root/.config/cosmic/$bgid/v1" \
+                  "$TARGET/home/live/.config/cosmic/$bgid/v1"; do
+      mkdir -p "$cfgdir"
+      cat > "$cfgdir/all" <<'EOF'
 (
     output: "all",
     source: Path("/usr/share/backgrounds/system786.png"),
@@ -452,16 +485,30 @@ for bgid in com.system76.CosmicBackground \
     sampling_method: Alphanumeric,
 )
 EOF
+    done
   done
-done
-for homedir in "$TARGET/root" "$TARGET/home/live"; do
-  printf 'true' > "$homedir/.config/cosmic/com.system76.CosmicBackground/v1/same-on-all"
-  # The new left-side system786 dock replaces COSMIC's stock bottom Dock panel
-  # so there are no duplicate docks. Keep the top COSMIC Panel.
-  mkdir -p "$homedir/.config/cosmic/com.system76.CosmicPanel/v1"
-  printf '["Panel"]\n' \
-    > "$homedir/.config/cosmic/com.system76.CosmicPanel/v1/entries"
-done
+  for homedir in "$TARGET/root" "$TARGET/home/live"; do
+    printf 'true' > "$homedir/.config/cosmic/com.system76.CosmicBackground/v1/same-on-all"
+    # The new left-side system786 dock replaces COSMIC's stock bottom Dock panel
+    # so there are no duplicate docks. Keep the top COSMIC Panel.
+    mkdir -p "$homedir/.config/cosmic/com.system76.CosmicPanel/v1"
+    printf '["Panel"]\n' \
+      > "$homedir/.config/cosmic/com.system76.CosmicPanel/v1/entries"
+  done
+else
+  # system786 ter: no desktop, wallpaper or panels.
+  rm -f "$TARGET/usr/share/backgrounds/system786.png"
+  rm -rf "$TARGET/usr/share/cosmic"/com.system76.CosmicBackground*
+  for homedir in "$TARGET/root" "$TARGET/home/live"; do
+    rm -rf "$homedir/.config/cosmic"/com.system76.CosmicBackground*
+    mkdir -p "$homedir/.config/cosmic/com.system76.CosmicPanel/v1"
+    printf '[]\n' \
+      > "$homedir/.config/cosmic/com.system76.CosmicPanel/v1/entries"
+  done
+  mkdir -p "$TARGET/usr/share/cosmic/com.system76.CosmicPanel/v1"
+  printf '[]\n' \
+    > "$TARGET/usr/share/cosmic/com.system76.CosmicPanel/v1/entries"
+fi
 
 # Drop leftovers from the previous XFCE setup.
 rm -rf "$TARGET/root/.config/xfce4" "$TARGET/root/.xinitrc" "$TARGET/root/Desktop"
@@ -469,24 +516,38 @@ rm -f  "$TARGET/etc/X11/xorg.conf.d/20-system786-swcursor.conf" \
        "$TARGET/root/.config/autostart/blueman-applet.desktop" \
        "$TARGET/root/.config/autostart/nm-applet.desktop"
 
-# Firefox starts with the COSMIC session for every user (system XDG autostart).
-# Delay it a little so cosmic-comp/panel/dock (software GL in VMs) render first;
-# starting Firefox immediately makes login look frozen on a black screen.
 install -d "$TARGET/usr/local/bin"
-cat > "$TARGET/usr/local/bin/firefox-autostart" <<'EOF'
+if [ "$VARIANT" = "full" ]; then
+  # Firefox starts with the COSMIC session for every user (system XDG autostart).
+  # Delay it a little so cosmic-comp/panel/dock (software GL in VMs) render first;
+  # starting Firefox immediately makes login look frozen on a black screen.
+  cat > "$TARGET/usr/local/bin/firefox-autostart" <<'EOF'
 #!/bin/sh
 sleep 10
 exec /opt/firefox/Firefox.AppImage "$@"
 EOF
-chmod 0755 "$TARGET/usr/local/bin/firefox-autostart"
-mkdir -p "$TARGET/etc/xdg/autostart"
-cat > "$TARGET/etc/xdg/autostart/firefox-appimage.desktop" <<'EOF'
+  chmod 0755 "$TARGET/usr/local/bin/firefox-autostart"
+  mkdir -p "$TARGET/etc/xdg/autostart"
+  cat > "$TARGET/etc/xdg/autostart/firefox-appimage.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Firefox
 Exec=/usr/local/bin/firefox-autostart
 Terminal=false
 EOF
+else
+  # system786 ter: Firefox is available via the `firefox` command, never
+  # auto-started.
+  rm -f "$TARGET/etc/xdg/autostart/firefox-appimage.desktop" \
+        "$TARGET/usr/local/bin/firefox-autostart" \
+        "$TARGET/home/live/.config/autostart/firefox-appimage.desktop"
+  cat > "$TARGET/usr/local/bin/firefox" <<'EOF'
+#!/bin/sh
+export MOZ_ENABLE_WAYLAND=1
+exec /opt/firefox/Firefox.AppImage "$@"
+EOF
+  chmod 0755 "$TARGET/usr/local/bin/firefox"
+fi
 rm -f "$TARGET/root/.config/autostart/firefox-appimage.desktop"
 
 # --- Firefox AppImage (MPL-2.0 license is inside the image) ----------------
@@ -568,14 +629,6 @@ install -m 0755 "$S360/scripts/system786-install.sh" \
   "$TARGET/usr/local/bin/system786-install"
 install -m 0755 "$S360/scripts/system786-installer.py" \
   "$TARGET/usr/local/bin/system786-installer-gui"
-cat > "$TARGET/usr/local/bin/system786-installer-autostart" <<'EOF'
-#!/bin/sh
-# Only auto-open on the live ISO (not on an installed SSD system).
-[ -f /opt/system786-live/cdrom/system786/rootfs.squashfs ] || exit 0
-sleep 3
-exec /usr/local/bin/system786-installer-gui
-EOF
-chmod 0755 "$TARGET/usr/local/bin/system786-installer-autostart"
 cat > "$TARGET/usr/share/applications/system786-installer.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
@@ -589,7 +642,16 @@ Categories=System;Settings;
 Keywords=install;quraşdır;ssd;disk;format;system786;
 EOF
 mkdir -p "$TARGET/etc/xdg/autostart"
-cat > "$TARGET/etc/xdg/autostart/system786-installer-live.desktop" <<'EOF'
+if [ "$VARIANT" = "full" ]; then
+  cat > "$TARGET/usr/local/bin/system786-installer-autostart" <<'EOF'
+#!/bin/sh
+# Only auto-open on the live ISO (not on an installed SSD system).
+[ -f /opt/system786-live/cdrom/system786/rootfs.squashfs ] || exit 0
+sleep 3
+exec /usr/local/bin/system786-installer-gui
+EOF
+  chmod 0755 "$TARGET/usr/local/bin/system786-installer-autostart"
+  cat > "$TARGET/etc/xdg/autostart/system786-installer-live.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=system786 Installer
@@ -597,22 +659,28 @@ Exec=/usr/local/bin/system786-installer-autostart
 Terminal=false
 NoDisplay=true
 EOF
-# --- system786 left dock + unlimited global shortcuts ----------------------
-# Shared parser/process helpers live in /usr/local/lib/system786; the user
-# commands are installed in /usr/local/bin.  Both scripts are regular Python
-# files (no shell chmod +x rule involved).
-install -d "$TARGET/usr/local/lib/system786"
-install -m 0644 "$S360/scripts/system786_common.py" \
-  "$TARGET/usr/local/lib/system786/system786_common.py"
-install -m 0755 "$S360/scripts/system786-dock.py" \
-  "$TARGET/usr/local/bin/system786-dock"
-install -m 0755 "$S360/scripts/system786-shortcuts-daemon.py" \
-  "$TARGET/usr/local/bin/system786-shortcuts-daemon"
-install -m 0755 "$S360/scripts/system786-shortcuts.py" \
-  "$TARGET/usr/local/bin/system786-shortcuts"
+else
+  # system786 ter: installer stays available as a command, no auto-opening GUI.
+  rm -f "$TARGET/etc/xdg/autostart/system786-installer-live.desktop" \
+        "$TARGET/usr/local/bin/system786-installer-autostart"
+fi
+if [ "$VARIANT" = "full" ]; then
+  # --- system786 left dock + unlimited global shortcuts ----------------------
+  # Shared parser/process helpers live in /usr/local/lib/system786; the user
+  # commands are installed in /usr/local/bin.  Both scripts are regular Python
+  # files (no shell chmod +x rule involved).
+  install -d "$TARGET/usr/local/lib/system786"
+  install -m 0644 "$S360/scripts/system786_common.py" \
+    "$TARGET/usr/local/lib/system786/system786_common.py"
+  install -m 0755 "$S360/scripts/system786-dock.py" \
+    "$TARGET/usr/local/bin/system786-dock"
+  install -m 0755 "$S360/scripts/system786-shortcuts-daemon.py" \
+    "$TARGET/usr/local/bin/system786-shortcuts-daemon"
+  install -m 0755 "$S360/scripts/system786-shortcuts.py" \
+    "$TARGET/usr/local/bin/system786-shortcuts"
 
-install -d "$TARGET/etc/system786"
-cat > "$TARGET/etc/system786/dock.conf" <<'EOF'
+  install -d "$TARGET/etc/system786"
+  cat > "$TARGET/etc/system786/dock.conf" <<'EOF'
 # system786 dock: bir sətirdə bir tətbiq (sürüşdürmə sırası burada saxlanılır)
 apt%firefox
 apt%cosmic-files
@@ -622,7 +690,7 @@ apt%cosmic-store
 apt%cosmic-settings
 apt%system786-shortcuts
 EOF
-cat > "$TARGET/etc/system786/shortcuts.conf" <<'EOF'
+  cat > "$TARGET/etc/system786/shortcuts.conf" <<'EOF'
 # system786 qlobal qısa yolları (limitsiz sayda sətir əlavə etmək olar)
 # Format: düymələr = hədəf
 # Nümunələr:
@@ -631,7 +699,7 @@ cat > "$TARGET/etc/system786/shortcuts.conf" <<'EOF'
 # ctrl, i, o = ~/yol/firefox.AppImage
 EOF
 
-cat > "$TARGET/usr/share/applications/system786-shortcuts.desktop" <<'EOF'
+  cat > "$TARGET/usr/share/applications/system786-shortcuts.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=system786 Qısa Yollar
@@ -646,8 +714,8 @@ Categories=Settings;Utility;
 Keywords=shortcut;shortcuts;keyboard;hotkey;qısa;yol;klaviatura;system786;
 EOF
 
-install -d "$TARGET/etc/xdg/autostart"
-cat > "$TARGET/etc/xdg/autostart/system786-dock.desktop" <<'EOF'
+  install -d "$TARGET/etc/xdg/autostart"
+  cat > "$TARGET/etc/xdg/autostart/system786-dock.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=system786 Dock
@@ -657,7 +725,7 @@ Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
 EOF
-cat > "$TARGET/etc/xdg/autostart/system786-shortcuts.desktop" <<'EOF'
+  cat > "$TARGET/etc/xdg/autostart/system786-shortcuts.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=system786 Shortcut Daemon
@@ -668,6 +736,21 @@ NoDisplay=true
 X-GNOME-Autostart-enabled=true
 EOF
 
+else
+  # system786 ter: no dock or global shortcut daemon; clean any leftovers.
+  rm -rf "$TARGET/usr/local/lib/system786"
+  rm -f "$TARGET/usr/local/bin/system786-dock" \
+        "$TARGET/usr/local/bin/system786-shortcuts" \
+        "$TARGET/usr/local/bin/system786-shortcuts-daemon" \
+        "$TARGET/etc/system786/dock.conf" \
+        "$TARGET/etc/system786/shortcuts.conf" \
+        "$TARGET/usr/share/applications/system786-shortcuts.desktop" \
+        "$TARGET/etc/xdg/autostart/system786-dock.desktop" \
+        "$TARGET/etc/xdg/autostart/system786-shortcuts.desktop" \
+        "$TARGET/etc/xdg/autostart/blueman.desktop" \
+        "$TARGET/etc/xdg/autostart/nm-applet.desktop"
+fi
+
 # Allow the live user to start the installer (and its reboot helper) without
 # a password prompt; only this fixed helper is allowed.
 mkdir -p "$TARGET/etc/sudoers.d"
@@ -676,6 +759,74 @@ cat > "$TARGET/etc/sudoers.d/system786-installer" <<'EOF'
 live ALL=(root) NOPASSWD: /usr/local/bin/system786-install
 EOF
 chmod 0440 "$TARGET/etc/sudoers.d/system786-installer"
+
+# --- system786 ter: terminal-only session -----------------------------------
+if [ "$VARIANT" = "ter" ]; then
+  install -m 0755 "$S360/scripts/system786-ter-session" \
+    "$TARGET/usr/local/bin/system786-ter-session"
+  install -m 0755 "$S360/scripts/system786-ter-supervisor" \
+    "$TARGET/usr/local/bin/system786-ter-supervisor"
+
+  # The only Wayland session offered by the greeter is terminal-only.
+  mkdir -p "$TARGET/usr/share/wayland-sessions"
+  cat > "$TARGET/usr/share/wayland-sessions/cosmic.desktop" <<'EOF'
+[Desktop Entry]
+Name=system786 ter
+Comment=Terminal-only system786 session (COSMIC Terminal)
+Exec=/usr/local/bin/system786-ter-session
+Type=Application
+DesktopNames=COSMIC
+EOF
+
+  # No titlebar/close button on the persistent terminal; no app menu/dock.
+  # Disable cosmic-term's own close-window / close-tab shortcuts as well; the
+  # supervisor respawns cosmic-term if it exits by any other means (e.g. the
+  # shell running `exit` or a user killing the process).
+  for cfgdir in "$TARGET/usr/share/cosmic/com.system76.CosmicTerm/v1" \
+                "$TARGET/root/.config/cosmic/com.system76.CosmicTerm/v1" \
+                "$TARGET/home/live/.config/cosmic/com.system76.CosmicTerm/v1"; do
+    mkdir -p "$cfgdir"
+    printf 'false\n' > "$cfgdir/show_headerbar"
+    cat > "$cfgdir/shortcuts_custom" <<'EOF'
+{
+    (modifiers: [Ctrl, Shift], key: "Q"): Disable,
+    (modifiers: [Ctrl, Shift], key: "W"): Disable,
+}
+EOF
+  done
+
+  # Single tiled terminal fills the whole output: close gaps to zero, keep
+  # autotiling enabled for every workspace/user, and do not draw an active
+  # window hint border around the lone terminal.
+  for cfgdir in "$TARGET/usr/share/cosmic/com.system76.CosmicComp/v1" \
+                "$TARGET/root/.config/cosmic/com.system76.CosmicComp/v1" \
+                "$TARGET/home/live/.config/cosmic/com.system76.CosmicComp/v1"; do
+    mkdir -p "$cfgdir"
+    printf 'true\n' > "$cfgdir/autotile"
+    printf 'Global\n' > "$cfgdir/autotile_behavior"
+    printf 'false\n' > "$cfgdir/active_hint"
+  done
+  for theme in Dark Light; do
+    for cfgdir in "$TARGET/usr/share/cosmic/com.system76.CosmicTheme.$theme.Builder/v2" \
+                  "$TARGET/usr/share/cosmic/com.system76.CosmicTheme.$theme/v2" \
+                  "$TARGET/root/.config/cosmic/com.system76.CosmicTheme.$theme.Builder/v2" \
+                  "$TARGET/root/.config/cosmic/com.system76.CosmicTheme.$theme/v2" \
+                  "$TARGET/home/live/.config/cosmic/com.system76.CosmicTheme.$theme.Builder/v2" \
+                  "$TARGET/home/live/.config/cosmic/com.system76.CosmicTheme.$theme/v2"; do
+      mkdir -p "$cfgdir"
+      printf '(0, 0)\n' > "$cfgdir/gaps"
+    done
+  done
+
+  # Helpful banner for the interactive shell.
+  cat > "$TARGET/etc/motd" <<'EOF'
+system786 ter — terminal-only system
+  firefox        launch Firefox
+  xterm          launch an X11 terminal via Xwayland (DISPLAY is set)
+  cosmic-term    open another COSMIC Terminal window
+  system786-install --list   disk installer (command line)
+EOF
+fi
 
 # Drop temporary build/runtime leftovers before the image is squashed.
 find "$TARGET/tmp" "$TARGET/var/tmp" -mindepth 1 -maxdepth 1 \

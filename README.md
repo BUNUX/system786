@@ -1,7 +1,15 @@
-# system786 v0.40.0
+# system786 v0.40.2
 
 Linux əsaslı hobbî əməliyyat sistemi: **özümüzün qurduğumuz Linux kernel** +
-Ubuntu noble userland + **COSMIC** masaüstü (Wayland) + **Firefox AppImage** (MPL-2.0).
+Ubuntu noble userland + **COSMIC** (Wayland) + **Firefox AppImage** (MPL-2.0).
+
+İki profil var:
+
+- **system786 vista** — tam COSMIC masaüstü (v0.40.1): dock, qlobal qısa yollar,
+  wallpaper, Firefox autostart və quraşdırıcı GUI.
+- **system786 ter** — terminal-only variant (v0.40.2): yalnız COSMIC Terminal,
+  dock/panel/wallpaper/desktop ikonları yoxdur; Firefox yalnız `firefox` əmri ilə
+  işə salınır; Xwayland və `xterm` mövcuddur.
 
 ![COSMIC desktop in system786](docs/cosmic-in-vm.png)
 
@@ -145,6 +153,38 @@ Ubuntu noble userland + **COSMIC** masaüstü (Wayland) + **Firefox AppImage** (
   `libgtk-layer-shell0`, `python3-gi`, `python3-gi-cairo`,
   `gir1.2-gdkpixbuf-2.0` (`/etc/system786-dock-stack` markeri ilə).
 
+## system786 ter (terminal-only)
+
+`system786 ter` ayrıca profile kimi qurulur:
+
+- `make rootfs-ter` → `rootfs/ter` (git-ignored), tam `rootfs/full`-a toxunmur.
+- `make iso-ter` → `build/system786-ter.iso`.
+
+Xüsusiyyətləri:
+
+- **Yalnız COSMIC Terminal:** `cosmic-greeter` loginindən sonra
+  `system786-ter-session` `cosmic-comp`-i kiosk rejimində başladır; kiosk child
+  `/usr/local/bin/system786-ter-supervisor`-dur. `cosmic-session`,
+  `cosmic-panel`, dock, wallpaper, desktop ikonları və XDG autostart tətbiqləri
+  işə düşmür.
+- **Bağlanmayan terminal:** `cosmic-term` başlıq sətri (headerbar) gizlədilib,
+  `Ctrl+Shift+Q` / `Ctrl+Shift+W` bağlama qısa yolları söndürülüb, pəncərə
+  ekranı tam doldurur (zero theme gaps, autotile). Proses öldürülsə və ya
+  `exit` versə, supervisor `cosmic-term --no-daemon`-i yenidən başladır.
+- **Əmrlə tətbiqlər:** Firefox AppImage quraşdırılıb, heç vaxt avtomatik
+  başlamır; terminalda `firefox` ilə işə salınır. Xwayland aktivdir
+  (`DISPLAY=:1`), `xterm` və digər X11/Wayland tətbiqləri əmrlə açılır.
+- **Quraşdırıcı:** `system786-install` CLI və `system786-installer-gui` mövcuddur,
+  lakin live ISO-da avtomatik açılmır. MOTD-da əsas əmrlər göstərilir:
+  ```text
+  firefox                    launch Firefox
+  xterm                      launch an X11 terminal via Xwayland
+  cosmic-term                open another COSMIC Terminal window
+  system786-install --list   disk installer (command line)
+  ```
+- **Giriş:** `cosmic-greeter` saxlanılır; live ISO parolu `live` / istifadəçi
+  `live`-dir (tam desktop ilə eyni hesab qaydası).
+
 ## Real kompüterdə boot, GPU və oyunlar
 
 1. **ISO-nu yaz:** `build/system786.iso`-nu Ventoy ilə USB-yə at və ya `dd` ilə
@@ -196,7 +236,7 @@ system786/
 ├── scripts/           quruluş skriptləri (kernel, rootfs, disk, ISO, QEMU)
 ├── docs/              qeydlər və ekran görüntüləri
 ├── kernel/            kernel konfiqi + izahat (mənbə git-ignored)
-├── rootfs/            userland izahatı (rootfs/full git-ignored)
+├── rootfs/            userland izahatı (rootfs/full, rootfs/ter git-ignored)
 ├── appimage/          AppImage reseptləri + MPL-2.0 lisenziyası
 ├── iso/               ISO buraxılışları üçün izahat
 ├── Makefile
@@ -215,9 +255,11 @@ sudo-suz açıla bilər).
 make kernel      # Linux kernel + modules → kernel/src/arch/x86/boot/bzImage, build/kernel-modules
 make initramfs   # busybox initramfs → build/initramfs.cpio.gz
 make appimage    # Firefox AppImage → appimage/Firefox.AppImage
-make rootfs      # Ubuntu noble + Pop!_OS COSMIC + GPU/firmware + gaming/QR + installer → rootfs/full
+make rootfs      # Ubuntu noble + Pop!_OS COSMIC + GPU/firmware + gaming/QR + installer → rootfs/full (vista)
+make rootfs-ter  # eyni baza ilə terminal-only system786 ter → rootfs/ter
 make disk        # rootfs/full → build/system786.img (ext4, default 20G; SIZE=32G make disk)
-make iso         # rootfs/full → build/system786.iso (BIOS + UEFI live ISO)
+make iso         # rootfs/full → build/system786.iso (BIOS + UEFI live ISO, vista)
+make iso-ter     # rootfs/ter → build/system786-ter.iso (BIOS + UEFI live ISO, ter)
 ```
 
 `make rootfs` əvvəl `make kernel` tələb edir ki, `build/kernel-modules`
@@ -239,7 +281,14 @@ ISO-dan:
 
 ```bash
 qemu-system-x86_64 -enable-kvm -cpu host -cdrom build/system786.iso -boot d -m 2G
+qemu-system-x86_64 -enable-kvm -cpu host -cdrom build/system786-ter.iso -boot d -m 2G
 ```
+
+`system786-ter.iso` faylı barədə: ISO daxilində rootfs yolu yenə
+`/system786/rootfs.squashfs`-dir, ona görə live init və installer dəyişməz
+işləyir; yalnız host tərəfdə ayrıca `build/ter-rootfs.squashfs`,
+`build/ter-live-initramfs.cpio.gz`, `build/ter-iso-tree` və
+`build/system786-ter.iso` yolları istifadə olunur.
 
 (KVM olmayan hostda `-enable-kvm -cpu host` hissəsini çıxarın; TCG ilə yavaş işləyəcək.)
 

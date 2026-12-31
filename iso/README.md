@@ -2,7 +2,17 @@
 
 Bootable ISO images are **build artifacts** and are not committed to git.
 
-- Build locally: `make iso` → `build/system786.iso`
+- Build locally (full desktop **system786 vista**): `make iso` →
+  `build/system786.iso`
+- Build locally (terminal-only **system786 ter**): `make iso-ter` →
+  `build/system786-ter.iso`. It uses the separate `rootfs/ter` tree and
+  `build/ter-*` intermediate files; its live ISO still stores the rootfs at
+  `/system786/rootfs.squashfs`, so the same init/installer code works. After
+  greeter login it starts a fullscreen, unclosable COSMIC Terminal via
+  `cosmic-comp` kiosk mode (no dock, panels, wallpaper, desktop icons, Firefox
+  autostart or auto-opening installer); Firefox is launched with the `firefox`
+  command, Xwayland is enabled (`xterm` is installed), and other apps are
+  command-launched from the terminal. See the main README for details.
 - The ISO contains: kernel `bzImage`, live initramfs (busybox), squashfs
   rootfs (Ubuntu noble + Pop!_OS COSMIC, PipeWire audio, AMD/Intel/NVIDIA
   drivers + firmware, Steam/Wine/Lutris + games, QR scanner, Firefox +
@@ -27,4 +37,9 @@ Bootable ISO images are **build artifacts** and are not committed to git.
   are lost on shutdown.
 - For distribution, attach the ISO to a **GitHub Release** instead of
   committing it (it is larger than GitHub's file limit; use `make iso-split`,
-  which produces `system786-v0.40.0.z*` parts and a `.sha256` file).
+  which produces `system786-v0.40.0.z*` parts and a `.sha256` file). For the
+  terminal-only ISO use e.g.
+  `make iso-split ISO_FILE=system786-ter.iso ISO_NAME=system786-ter.iso
+  ISO_BASE=system786-ter-v0.40.2`, which produces
+  `system786-ter-v0.40.2.z*`, `.zip` and `.sha256`; join with
+  `./join-iso.sh system786-ter-v0.40.2 <dir> system786-ter.iso`.

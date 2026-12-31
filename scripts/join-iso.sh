@@ -14,7 +14,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BASE="${1:-system786-v0.40.0}"
 DIR="${2:-$HERE}"
-ISO_NAME="${ISO_NAME:-system786.iso}"
+ISO_NAME="${3:-${ISO_NAME:-system786.iso}}"
 
 cd "$DIR"
 [ -f "$BASE.zip" ] || { echo "missing: $DIR/$BASE.zip"; exit 1; }

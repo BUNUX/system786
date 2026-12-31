@@ -1,38 +1,59 @@
 #!/bin/bash
 # Build the bootable system786 ISO:
 #   isolinux (BIOS) -> kernel + live initramfs -> squashfs rootfs on CD
-#   -> overlay -> full COSMIC + Firefox system.
+#   -> overlay -> full COSMIC + Firefox system (variant "full") or
+#   terminal-only system786 ter (variant "ter").
 set -euo pipefail
 S360="$(cd "$(dirname "$0")/.." && pwd)"
 source "$S360/scripts/kernel-env.sh"
 BUILD="$S360/build"
+VARIANT="${1:-${VARIANT:-full}}"
+case "$VARIANT" in
+  full)
+    VARIANT_LABEL="system786"
+    ROOTFS="$S360/rootfs/full"
+    SQUASH="$BUILD/rootfs.squashfs"
+    INITRD="$BUILD/live-initramfs.cpio.gz"
+    LIVE="$BUILD/live-initramfs"
+    TREE="$BUILD/iso-tree"
+    ISO="$BUILD/system786.iso"
+    ;;
+  ter)
+    VARIANT_LABEL="system786 ter"
+    ROOTFS="$S360/rootfs/ter"
+    SQUASH="$BUILD/ter-rootfs.squashfs"
+    INITRD="$BUILD/ter-live-initramfs.cpio.gz"
+    LIVE="$BUILD/live-initramfs-ter"
+    TREE="$BUILD/ter-iso-tree"
+    ISO="$BUILD/system786-ter.iso"
+    ;;
+  *)
+    echo "XƏTA: naməlum variant: $VARIANT (full|ter)" >&2
+    exit 1
+    ;;
+esac
 KERNEL="$S360/kernel/src/arch/x86/boot/bzImage"
-SQUASH="$BUILD/rootfs.squashfs"
-INITRD="$BUILD/live-initramfs.cpio.gz"
-TREE="$BUILD/iso-tree"
-ISO="$BUILD/system786.iso"
 ISOLINUX="$S360/toolchain/root/usr/lib/ISOLINUX"
 
 [ -f "$KERNEL" ] || { echo "kernel yoxdur (make kernel)"; exit 1; }
-if [ ! -d "$S360/rootfs/full/etc" ] && [ ! -f "$SQUASH" ]; then
-  echo "rootfs yoxdur (make rootfs)" >&2; exit 1
+if [ ! -d "$ROOTFS/etc" ] && [ ! -f "$SQUASH" ]; then
+  echo "rootfs yoxdur (make rootfs${VARIANT:+/$VARIANT})" >&2; exit 1
 fi
 
 # 1. squashfs rootfs (kernel has zlib squashfs support)
 # Build inside a user namespace so files are recorded as uid/gid 0 (root).
 # Rebuild whenever the rootfs is newer than the existing image.  If the
 # rootfs tree was already removed after squashing, reuse build/rootfs.squashfs.
-if [ -d "$S360/rootfs/full/etc" ]; then
-  if [ ! -f "$SQUASH" ] || [ -n "$(find "$S360/rootfs/full" -newer "$SQUASH" -print -quit 2>/dev/null)" ]; then
+if [ -d "$ROOTFS/etc" ]; then
+  if [ ! -f "$SQUASH" ] || [ -n "$(find "$ROOTFS" -newer "$SQUASH" -print -quit 2>/dev/null)" ]; then
     rm -f "$SQUASH"
-    unshare -Ur mksquashfs "$S360/rootfs/full" "$SQUASH" -comp gzip -noappend -processors "$(nproc)"
+    unshare -Ur mksquashfs "$ROOTFS" "$SQUASH" -comp gzip -noappend -processors "$(nproc)"
   fi
 elif [ -f "$SQUASH" ]; then
   echo "mövcud squashfs istifadə olunur: $SQUASH"
 fi
 
 # 2. live initramfs (busybox + init)
-LIVE="$BUILD/live-initramfs"
 rm -rf "$LIVE"
 mkdir -p "$LIVE"/{bin,dev,proc,sys,tmp,etc}
 cp /usr/bin/busybox "$LIVE/bin/busybox"
@@ -54,7 +75,7 @@ cp "$ISOLINUX/isolinux.bin" "$TREE/isolinux/"
 cp "$S360/toolchain/root/usr/lib/syslinux/modules/bios/ldlinux.c32" "$TREE/isolinux/" 2>/dev/null || \
   cp "$S360/toolchain/root/usr/lib/ISOLINUX/ldlinux.c32" "$TREE/isolinux/" 2>/dev/null || true
 
-cat > "$TREE/isolinux/isolinux.cfg" <<'EOF'
+cat > "$TREE/isolinux/isolinux.cfg" <<EOF
 DEFAULT system786
 PROMPT 0
 TIMEOUT 30
@@ -94,7 +115,7 @@ xorriso -as mkisofs \
   -no-emul-boot -boot-load-size 4 -boot-info-table \
   -isohybrid-mbr "$ISOLINUX/isohdpfx.bin" \
   -eltorito-alt-boot -e efi.img -no-emul-boot -isohybrid-gpt-basdat \
-  -iso-level 3 -J -R -V "system786" "$TREE"
+  -iso-level 3 -J -R -V "$VARIANT_LABEL" "$TREE"
 
 echo "ISO hazırdır: $ISO ($(du -h "$ISO" | cut -f1))"
 rm -rf "$TREE"

@@ -1,7 +1,23 @@
 # rootfs/
 
-The full userland (`rootfs/full/`) is **generated** by
-[`scripts/mk-rootfs.sh`](../scripts/mk-rootfs.sh) and is git-ignored.
+Both userlands are **generated** by
+[`scripts/mk-rootfs.sh`](../scripts/mk-rootfs.sh) and are git-ignored:
+
+- `rootfs/full/` (`make rootfs`, `scripts/mk-rootfs.sh full`) — full
+  `system786 vista` desktop.
+- `rootfs/ter/` (`make rootfs-ter`, `scripts/mk-rootfs.sh ter`) — terminal-only
+  `system786 ter` variant. Same base packages, drivers, firmware, Firefox
+  AppImage, greeter and installer CLI/GUI as the full desktop, but without the
+  dock/shortcut daemon, wallpaper configs, Firefox/installer autostart or
+  `cosmic-session` desktop. Its wayland session launches `cosmic-comp` in kiosk
+  mode with `/usr/local/bin/system786-ter-supervisor`: a fullscreen, headerbar-less
+  `cosmic-term` whose close shortcuts are disabled and which is respawned if it
+  exits or is killed. Firefox is only started from the `firefox` wrapper command
+  (never auto-started); Xwayland is enabled and `xterm`/`x11-utils` plus the
+  `wtype` virtual-keyboard helper are installed. The supervisor taps a harmless
+  `Shift_L` after each terminal start so cosmic-comp presents the first tiled
+  frame immediately after a respawn. Separate `build/ter-*` artifacts and
+  `build/system786-ter.iso` keep the full vista build untouched.
 
 - Base: Ubuntu noble (amd64) + Pop!_OS `release` repo (COSMIC packages),
   built with `mmdebstrap` in a user namespace (no sudo required).

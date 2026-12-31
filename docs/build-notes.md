@@ -1,6 +1,9 @@
 # system786 quruluş qeydləri
 
-Bu sənəd rootfs-in **sudo olmadan** necə qurulduğunu izah edir.
+Bu sənəd rootfs-in **sudo olmadan** necə qurulduğunu izah edir. İki profil
+var: tam masaüstü **system786 vista** (`full`) və terminal-only **system786 ter**
+(`ter`); hər ikisi eyni baza paketlərindən qurulur, amma ayrıca
+`rootfs/full` və `rootfs/ter` ağaclarına yazılır.
 
 ## Problemlər və həllər
 
@@ -298,12 +301,63 @@ Quruluşdan sonra `ld.so.preload` və shim rootfs-dən silinir.
   `chown`, ...) symlink olunur; `blkid` busybox-da yoxdur, ona görə label
   axtarışı `findfs` ilə edilir.
 
+## system786 ter (terminal-only variant)
+
+- `scripts/mk-rootfs.sh` variant parametrini qəbul edir: `full` (default,
+  `system786 vista`) və `ter` (`system786 ter`). `ter` ayrıca `rootfs/ter`
+  ağacına qurulur (git-ignored), `rootfs/full`-a toxunmur. `scripts/mk-iso.sh`
+  də `full|ter` qəbul edir; `ter` üçün ayrıca `build/ter-rootfs.squashfs`,
+  `build/ter-live-initramfs.cpio.gz`, `build/ter-iso-tree` və
+  `build/system786-ter.iso` istifadə olunur, ISO daxilində rootfs yolu yenə
+  `/system786/rootfs.squashfs`-dir. Make hədəfləri: `make rootfs-ter`,
+  `make iso-ter`.
+- Brendinq: hostname `system786-ter`, `/etc/issue` `system786 ter`,
+  `/etc/system786-variant` = `ter`, MOTD-da əsas əmrlər (`firefox`, `xterm`,
+  `cosmic-term`, `system786-install --list`).
+- Desktop təmizliyi: `ter`-də dock/shortcut stack (`system786-dock`,
+  `system786-shortcuts*`, `/etc/system786/dock.conf`, autostart entry-ləri,
+  blueman/nm-applet autostart) quraşdırılmır və köhnə qalıqlar silinir;
+  wallpaper PNG və `CosmicBackground*` konfiqləri, Firefox autostart wrapper/
+  `.desktop`, installer avtomatik açılışı silinir. `CosmicPanel/v1/entries`
+  boş `[]` yazılır (system/root/live), `CosmicTerm/v1/show_headerbar=false`
+  və `Ctrl+Shift+Q`/`Ctrl+Shift+W` bağlama qısa yolları `shortcuts_custom`-da
+  `Disable` edilir. `CosmicComp/v1` üçün `autotile=true`,
+  `autotile_behavior=Global`, `active_hint=false`, `Dark`/`Light` (və
+  `Builder/v2`) temalarında `gaps=(0, 0)` yazılır.
+- Sessiya: `install -m 0755 scripts/system786-ter-session
+  rootfs/ter/usr/local/bin/system786-ter-session` və
+  `scripts/system786-ter-supervisor`; `/usr/share/wayland-sessions/cosmic.desktop`
+  `Exec=/usr/local/bin/system786-ter-session`-a yönləndirilir. `cosmic-session`
+  işə salınmır. Session skripti login-shell mühiti, `WGPU_BACKEND` aşkarlanması
+  (VM/llvmpipe → `gl`), `XDG_RUNTIME_DIR`, `dbus-run-session`, D-Bus/systemd
+  activation environment qurur, `COSMIC_DISABLE_XWAYLAND`-i silir və sonra
+  `exec cosmic-comp /usr/local/bin/system786-ter-supervisor` edir.
+  `cosmic-comp` kiosk rejimi kompozitor qısa yollarını söndürür və supervisor-a
+  `WAYLAND_DISPLAY` (Xwayland hazır olduqda `DISPLAY=:1`) verir.
+- Supervisor (`scripts/system786-ter-supervisor`): sonsuz dövrədə
+  `cosmic-term --no-daemon` işə salır; terminal bağlansa/öldürülsə/`exit` etsə
+  0.25 saniyə sonra yenidən başladır. Hər başlanğıcdan ~1 saniyə sonra
+  `wtype -k Shift_L` göndərir — bu, yeni tiled `cosmic-term` səthinin ilk
+  kadrını dərhal təqdim etməsini təmin edir (əks halda respawn-dan sonra növbəti
+  klaviatura hadisəsinə qədər boş kompozitor fonu görünə bilir). `wtype`
+  paketi `ter` rootfs-inə əlavə olunur.
+- Firefox: `/usr/local/bin/firefox` wrapper-i `MOZ_ENABLE_WAYLAND=1` ilə
+  `/opt/firefox/Firefox.AppImage`-i işə salır; `firefox-autostart` və XDG
+  autostart `.desktop` `ter`-də silinir, yəni Firefox yalnız əmrlə başlayır.
+  Xwayland üçün `xterm` və `x11-utils` baza paketlərinə əlavə edilir.
+- `make check-scripts` `rootfs/ter`-i də istisna edir (generated tree).
+
 ## Profillər
 
 - **minimal** (`rootfs/minimal`) — busybox initramfs; kernel/serial testi üçün.
-- **full** (`rootfs/full`) — Ubuntu noble userland + Pop!_OS COSMIC Wayland
-  masaüstü + PipeWire audio + Firefox AppImage + Steam/Wine/Lutris/oyunlar +
-  kamera/QR stack + GPU/firmware; `system786.img` ext4 disk image kimi yığılır.
+- **full** (`rootfs/full`, `system786 vista`) — Ubuntu noble userland + Pop!_OS
+  COSMIC Wayland masaüstü + PipeWire audio + Firefox AppImage +
+  Steam/Wine/Lutris/oyunlar + kamera/QR stack + GPU/firmware; `system786.img`
+  ext4 disk image kimi yığılır.
+- **ter** (`rootfs/ter`, `system786 ter`) — eyni baza/drayver/firmware/Firefox
+  AppImage/greeter/installer, lakin yalnız COSMIC Terminal (kiosk), dock/panel/
+  wallpaper/autostart yoxdur; Firefox və digər tətbiqlər yalnız terminal
+  əmrləri ilə işə salınır, Xwayland mövcuddur.
 
 ## Disk image sahibliyi
 
